@@ -1,0 +1,23 @@
+{
+  "name": "@repo/embeddings",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/transformers.ts",
+    "./cache-dir": "./src/cache-dir.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.2.0",
+    "@repo/core": "*"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "*",
+    "@types/bun": "latest",
+    "typescript": "5.9.2"
+  }
+}

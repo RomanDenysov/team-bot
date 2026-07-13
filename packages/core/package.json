@@ -1,0 +1,28 @@
+{
+  "name": "@repo/core",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./domain/types": "./src/domain/types.ts",
+    "./flow/pipeline": "./src/flow/pipeline.ts",
+    "./flow/chunking": "./src/flow/chunking.ts",
+    "./flow/disentangle": "./src/flow/disentangle.ts",
+    "./flow/extraction": "./src/flow/extraction.ts",
+    "./identity/normalize": "./src/identity/normalize.ts",
+    "./ports/buffer": "./src/ports/buffer.ts",
+    "./ports": "./src/ports/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "*",
+    "@types/bun": "latest",
+    "typescript": "5.9.2"
+  },
+  "dependencies": {
+    "transliteration": "^2.6.1"
+  }
+}

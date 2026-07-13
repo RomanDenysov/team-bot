@@ -1,38 +1,57 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
 # Dependencies
-node_modules
+node_modules/
 .pnp
 .pnp.js
+.yarn/install-state.gz
 
-# Local env files
+# Bun
+.bun
+.cache/
+
+# Environment
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
 
-# Testing
-coverage
+# Build outputs
+dist/
+build/
+out/
+.next/
 
 # Turbo
-.turbo
+.turbo/
 
 # Vercel
-.vercel
+.vercel/
 
-# Build Outputs
-.next/
-out/
-build
-dist
+# Testing
+coverage/
 
+# TypeScript
+*.tsbuildinfo
 
-# Debug
+# Logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
+bun-debug.log*
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+*.swp
+*.swo
 
 # Misc
-.DS_Store
 *.pem
+*.log

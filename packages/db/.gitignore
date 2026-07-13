@@ -1,0 +1,7 @@
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment
+.env*
