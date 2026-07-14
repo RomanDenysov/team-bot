@@ -1,3 +1,14 @@
+export {
+  type BotRow,
+  countRoomsForBot,
+  deleteBot,
+  getBotByExternalId,
+  getBotById,
+  getEnabledBotById,
+  insertBot,
+  type InsertBotInput,
+  updateBotEnabled,
+} from "./bots";
 export { createDb, type Database } from "./client";
 export { createEntityStore } from "./entities";
 export { createIndexing } from "./indexing";

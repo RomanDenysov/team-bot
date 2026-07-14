@@ -43,13 +43,23 @@ export function createTelegramChatPort(config: TelegramConfig): ChatPort {
 export interface TelegramUser {
   first_name?: string;
   id: number;
+  is_bot?: boolean;
   last_name?: string;
+  username?: string;
+}
+
+export interface TelegramChat {
+  first_name?: string;
+  id: number;
+  last_name?: string;
+  title?: string;
+  type: string;
   username?: string;
 }
 
 export interface TelegramMessage {
   caption?: string;
-  chat: { id: number; type: string };
+  chat: TelegramChat;
   date: number;
   entities?: {
     type: string;
@@ -142,4 +152,22 @@ export function displayNameFromTelegramUser(user: TelegramUser): string {
     return parts.join(" ");
   }
   return user.username ?? String(user.id);
+}
+
+export function displayNameFromTelegramChat(chat: TelegramChat): string {
+  if (chat.title) {
+    return chat.title;
+  }
+
+  if (chat.type === "private") {
+    const parts = [chat.first_name, chat.last_name].filter(Boolean);
+    if (parts.length > 0) {
+      return parts.join(" ");
+    }
+    if (chat.username) {
+      return `@${chat.username}`;
+    }
+  }
+
+  return String(chat.id);
 }

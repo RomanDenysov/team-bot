@@ -1,5 +1,12 @@
 import { relations } from "drizzle-orm";
-import { boolean, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  index,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 
 export const authUsers = pgTable("auth_users", {
   id: text("id").primaryKey(),
@@ -32,6 +39,8 @@ export const authSessions = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => authUsers.id, { onDelete: "cascade" }),
+    /** Added by the organization plugin: the org the session is scoped to. */
+    activeOrganizationId: text("active_organization_id"),
   },
   (table) => [index("auth_sessions_user_id_idx").on(table.userId)]
 );
@@ -83,9 +92,75 @@ export const authVerifications = pgTable(
   (table) => [index("auth_verifications_identifier_idx").on(table.identifier)]
 );
 
+/**
+ * organization plugin tables. Physical names keep the `auth_` prefix; the
+ * better-auth model names (`organization`, `member`, `invitation`) are mapped
+ * to these tables in the drizzle adapter (see ./index.ts).
+ */
+export const authOrganizations = pgTable("auth_organizations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  logo: text("logo"),
+  metadata: text("metadata"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const authMembers = pgTable(
+  "auth_members",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => authOrganizations.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => authUsers.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("member"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("auth_members_organization_id_idx").on(table.organizationId),
+    index("auth_members_user_id_idx").on(table.userId),
+    uniqueIndex("auth_members_org_user_idx").on(
+      table.organizationId,
+      table.userId
+    ),
+  ]
+);
+
+export const authInvitations = pgTable(
+  "auth_invitations",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => authOrganizations.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    role: text("role"),
+    status: text("status").notNull().default("pending"),
+    inviterId: text("inviter_id")
+      .notNull()
+      .references(() => authUsers.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("auth_invitations_organization_id_idx").on(table.organizationId),
+    index("auth_invitations_email_idx").on(table.email),
+  ]
+);
+
 export const authUsersRelations = relations(authUsers, ({ many }) => ({
   sessions: many(authSessions),
   accounts: many(authAccounts),
+  memberships: many(authMembers),
 }));
 
 export const authSessionsRelations = relations(authSessions, ({ one }) => ({
@@ -101,3 +176,36 @@ export const authAccountsRelations = relations(authAccounts, ({ one }) => ({
     references: [authUsers.id],
   }),
 }));
+
+export const authOrganizationsRelations = relations(
+  authOrganizations,
+  ({ many }) => ({
+    members: many(authMembers),
+    invitations: many(authInvitations),
+  })
+);
+
+export const authMembersRelations = relations(authMembers, ({ one }) => ({
+  organization: one(authOrganizations, {
+    fields: [authMembers.organizationId],
+    references: [authOrganizations.id],
+  }),
+  user: one(authUsers, {
+    fields: [authMembers.userId],
+    references: [authUsers.id],
+  }),
+}));
+
+export const authInvitationsRelations = relations(
+  authInvitations,
+  ({ one }) => ({
+    organization: one(authOrganizations, {
+      fields: [authInvitations.organizationId],
+      references: [authOrganizations.id],
+    }),
+    inviter: one(authUsers, {
+      fields: [authInvitations.inviterId],
+      references: [authUsers.id],
+    }),
+  })
+);

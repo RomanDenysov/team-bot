@@ -28,5 +28,20 @@ export const bakeryShadowQuerySchema = z.object({
   to: z.iso.datetime().optional(),
 });
 
+export const botCreateBodySchema = z.object({
+  token: z.string().min(1),
+});
+
+export const botPatchBodySchema = z.object({
+  enabled: z.boolean(),
+});
+
+export const roomPatchBodySchema = z.object({
+  enabled: z.boolean(),
+});
+
 export type EntityPatchBody = z.infer<typeof entityPatchBodySchema>;
 export type RoomConfigPatchBody = z.infer<typeof roomConfigPatchBodySchema>;
+export type BotCreateBody = z.infer<typeof botCreateBodySchema>;
+export type BotPatchBody = z.infer<typeof botPatchBodySchema>;
+export type RoomPatchBody = z.infer<typeof roomPatchBodySchema>;

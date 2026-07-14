@@ -43,8 +43,13 @@ export function normalizeRoomConfig(input: RoomConfigInput = {}): RoomConfig {
 }
 
 export interface Room {
-  accountId: string;
+  /** Bot that ingests messages for this room. */
+  botId: string;
+  /** Human-readable chat name from Telegram (title or first_name). */
+  chatTitle: string | null;
   config: RoomConfig;
+  /** Dormant rooms accept no pipeline work until activated in the dashboard. */
+  enabled: boolean;
   externalThreadId: string;
   id: string;
   /**
@@ -52,6 +57,8 @@ export interface Room {
    * summoned - stays quiet, responds only to a direct @tag / reply
    */
   mode: "ambient" | "summoned";
+  /** Owning organization (tenant); FK to the better-auth organization. */
+  organizationId: string;
   source: Source;
 }
 

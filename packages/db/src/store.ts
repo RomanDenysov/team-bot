@@ -24,7 +24,10 @@ function toParticipant(row: ParticipantRow): Participant {
 function toRoom(row: RoomRow): Room {
   return {
     id: row.id,
-    accountId: row.accountId,
+    organizationId: row.organizationId,
+    botId: row.botId,
+    chatTitle: row.chatTitle,
+    enabled: row.enabled,
     externalThreadId: row.externalThreadId,
     source: row.source,
     mode: row.mode,
@@ -38,7 +41,10 @@ export function createStore(db: Database): StorePort {
       const [row] = await db
         .insert(rooms)
         .values({
-          accountId: input.accountId,
+          organizationId: input.organizationId,
+          botId: input.botId,
+          chatTitle: input.chatTitle ?? null,
+          enabled: input.enabled,
           externalThreadId: input.externalThreadId,
           source: input.source,
           mode: input.mode,
@@ -53,10 +59,10 @@ export function createStore(db: Database): StorePort {
       return toRoom(row);
     },
 
-    async resolveRoom(source, externalThreadId) {
+    async resolveRoom(botId, externalThreadId) {
       const row = await db.query.rooms.findFirst({
         where: and(
-          eq(rooms.source, source),
+          eq(rooms.botId, botId),
           eq(rooms.externalThreadId, externalThreadId)
         ),
       });

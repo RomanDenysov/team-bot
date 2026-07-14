@@ -1,4 +1,5 @@
 import type { RoomConfigInput } from "@repo/core/domain/types";
+import { relations } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -23,14 +24,57 @@ export const entityStatusEnum = pgEnum("entity_status", [
   "cancelled",
 ]);
 
+/**
+ * A bot instance owned by an organization (tenant). `organizationId` and
+ * `botId` FKs to the better-auth `auth_organizations` table are enforced at the
+ * SQL level (see migrations) because `@repo/db` cannot import `@repo/auth`
+ * without a circular dependency.
+ */
+export const bots = pgTable(
+  "bots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: text("organization_id").notNull(),
+    source: sourceEnum("source").notNull(),
+    /** Provider token, encrypted at the application layer before storage. */
+    token: text("token"),
+    externalBotId: text("external_bot_id"),
+    username: text("username"),
+    webhookSecret: text("webhook_secret"),
+    /** Last 4 chars of plaintext token at create time — display only. */
+    tokenSuffix: text("token_suffix"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("bots_organization_id_idx").on(table.organizationId),
+    uniqueIndex("bots_source_external_bot_idx").on(
+      table.source,
+      table.externalBotId
+    ),
+  ]
+);
+
 export const rooms = pgTable(
   "rooms",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    accountId: text("account_id").notNull(),
+    /** FK to auth_organizations.id (enforced in SQL). Denormalized tenant scope. */
+    organizationId: text("organization_id").notNull(),
+    botId: uuid("bot_id")
+      .notNull()
+      .references(() => bots.id, { onDelete: "restrict" }),
     externalThreadId: text("external_thread_id").notNull(),
+    /** chat.title or chat.first_name from Telegram at room creation. */
+    chatTitle: text("chat_title"),
     source: sourceEnum("source").notNull(),
     mode: roomModeEnum("mode").notNull(),
+    enabled: boolean("enabled").notNull().default(false),
     config: jsonb("config").$type<RoomConfigInput>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -40,12 +84,25 @@ export const rooms = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("rooms_source_external_thread_idx").on(
-      table.source,
+    uniqueIndex("rooms_bot_external_thread_idx").on(
+      table.botId,
       table.externalThreadId
     ),
+    index("rooms_organization_id_idx").on(table.organizationId),
+    index("rooms_bot_id_idx").on(table.botId),
   ]
 );
+
+export const botsRelations = relations(bots, ({ many }) => ({
+  rooms: many(rooms),
+}));
+
+export const roomsRelations = relations(rooms, ({ one }) => ({
+  bot: one(bots, {
+    fields: [rooms.botId],
+    references: [bots.id],
+  }),
+}));
 
 export const participants = pgTable(
   "participants",
@@ -56,6 +113,11 @@ export const participants = pgTable(
       .references(() => rooms.id, { onDelete: "cascade" }),
     externalUserId: text("external_user_id").notNull(),
     displayName: text("display_name").notNull(),
+    /**
+     * Optional link to a dashboard user (auth_users.id, FK enforced in SQL).
+     * Set only when a chat participant is also a member of the organization.
+     */
+    userId: text("user_id"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -65,6 +127,7 @@ export const participants = pgTable(
       table.roomId,
       table.externalUserId
     ),
+    index("participants_user_id_idx").on(table.userId),
   ]
 );
 

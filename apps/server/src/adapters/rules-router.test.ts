@@ -6,7 +6,10 @@ describe("createRulesRouter", () => {
   const router = createRulesRouter();
   const room = {
     id: "room-1",
-    accountId: "acct",
+    organizationId: "acct",
+    botId: "00000000-0000-4000-8000-000000000003",
+    chatTitle: null,
+    enabled: true,
     externalThreadId: "123",
     source: "telegram" as const,
     mode: "summoned" as const,

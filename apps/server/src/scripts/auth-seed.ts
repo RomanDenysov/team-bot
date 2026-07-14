@@ -1,5 +1,7 @@
 import { createAuth } from "@repo/auth";
+import { authMembers, authOrganizations, authSessions } from "@repo/auth/schema";
 import { createDb } from "@repo/db";
+import { eq } from "drizzle-orm";
 import { env } from "../env";
 
 async function main() {
@@ -20,28 +22,59 @@ async function main() {
     allowSignUp: true,
   });
 
+  let userId: string | null = null;
+
   try {
-    await auth.api.signInEmail({
+    const signIn = await auth.api.signInEmail({
       body: {
         email: env.AUTH_SEED_EMAIL,
         password: env.AUTH_SEED_PASSWORD,
       },
     });
+    userId = signIn.user.id;
     console.info("Admin user already exists");
-    return;
   } catch {
-    // fall through to sign-up
+    const signUp = await auth.api.signUpEmail({
+      body: {
+        email: env.AUTH_SEED_EMAIL,
+        password: env.AUTH_SEED_PASSWORD,
+        name: "Admin",
+      },
+    });
+    userId = signUp.user.id;
+    console.info(`Seeded admin user ${env.AUTH_SEED_EMAIL}`);
   }
 
-  await auth.api.signUpEmail({
-    body: {
-      email: env.AUTH_SEED_EMAIL,
-      password: env.AUTH_SEED_PASSWORD,
-      name: "Admin",
-    },
-  });
+  if (!userId) {
+    throw new Error("Failed to resolve seeded user id");
+  }
 
-  console.info(`Seeded admin user ${env.AUTH_SEED_EMAIL}`);
+  const organizationId = env.DEFAULT_ORGANIZATION_ID;
+  await db
+    .insert(authOrganizations)
+    .values({
+      id: organizationId,
+      name: "Default",
+      slug: organizationId,
+    })
+    .onConflictDoNothing();
+
+  await db
+    .insert(authMembers)
+    .values({
+      id: `member_seed_${userId}`,
+      organizationId,
+      userId,
+      role: "owner",
+    })
+    .onConflictDoNothing();
+
+  await db
+    .update(authSessions)
+    .set({ activeOrganizationId: organizationId })
+    .where(eq(authSessions.userId, userId));
+
+  console.info(`Ensured organization membership for ${env.AUTH_SEED_EMAIL}`);
 }
 
 main().catch((error) => {

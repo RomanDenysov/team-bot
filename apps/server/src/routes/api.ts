@@ -1,15 +1,19 @@
 import type { Auth, Session } from "@repo/auth";
 import {
   bakeryShadowQuerySchema,
+  botCreateBodySchema,
+  botPatchBodySchema,
   entityPatchBodySchema,
   entityQuerySchema,
   roomConfigPatchBodySchema,
+  roomPatchBodySchema,
 } from "@repo/contracts";
 import { normalizeRoomConfig } from "@repo/core/domain/types";
 import {
   formatReconcileError,
   reconcileEntities,
 } from "@repo/core/flow/extraction";
+import { updateBotEnabled } from "@repo/db";
 import {
   actionLogs,
   chunks,
@@ -24,12 +28,94 @@ import {
   evaluateBakeryShadowSample,
   shadowDraftsFromLogs,
 } from "../bakery/discovery";
+import {
+  BotLifecycleError,
+  createTelegramBot,
+  deleteTelegramBot,
+  toSafeBot,
+} from "../bots/lifecycle";
 import type { AppContext } from "../composition";
 import { createExtractorPort } from "../entities/extractor";
+import {
+  assertBotOrgAccess,
+  assertRoomOrgAccess,
+  listBotsForOrganization,
+  listRoomsForOrganization,
+  OrgAccessError,
+  resolveActiveOrganizationId,
+} from "../middleware/org-access";
 
 interface ApiVariables {
   session: Session["session"] | null;
   user: Session["user"] | null;
+}
+
+function orgAccessResponse(error: unknown) {
+  if (error instanceof OrgAccessError) {
+    return {
+      status: error.status as 400 | 403 | 404,
+      body: { error: error.code },
+    };
+  }
+  throw error;
+}
+
+function lifecycleResponse(error: unknown) {
+  if (error instanceof BotLifecycleError) {
+    return {
+      status: error.status,
+      body: {
+        error: error.code,
+        message: error.message,
+        ...error.details,
+      },
+    };
+  }
+  throw error;
+}
+
+async function requireActiveOrganization(
+  c: {
+    get: (key: "session" | "user") => unknown;
+    json: (body: unknown, status?: number) => Response;
+  },
+  db: NonNullable<AppContext["db"]>
+) {
+  const user = c.get("user") as ApiVariables["user"];
+  const session = c.get("session") as ApiVariables["session"];
+  if (!(user && session)) {
+    return { error: c.json({ error: "unauthorized" }, 401) as Response };
+  }
+
+  try {
+    return {
+      organizationId: await resolveActiveOrganizationId(db, session, user.id),
+    };
+  } catch (error) {
+    const response = orgAccessResponse(error);
+    return { error: c.json(response.body, response.status) as Response };
+  }
+}
+
+async function requireRoomAccess(
+  c: {
+    get: (key: "user") => ApiVariables["user"];
+    json: (body: unknown, status?: number) => Response;
+  },
+  db: NonNullable<AppContext["db"]>,
+  roomId: string
+) {
+  const user = c.get("user");
+  if (!user) {
+    return { error: c.json({ error: "unauthorized" }, 401) as Response };
+  }
+
+  try {
+    return { room: await assertRoomOrgAccess(db, user.id, roomId) };
+  } catch (error) {
+    const response = orgAccessResponse(error);
+    return { error: c.json(response.body, response.status) as Response };
+  }
 }
 
 export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
@@ -56,15 +142,127 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     await next();
   });
 
+  app.get("/api/bots", async (c) => {
+    if (!ctx.db) {
+      return c.json({ error: "not_configured" }, 503);
+    }
+
+    const org = await requireActiveOrganization(c, ctx.db);
+    if (org.error) {
+      return org.error;
+    }
+
+    const bots = await listBotsForOrganization(ctx.db, org.organizationId);
+    return c.json({ bots });
+  });
+
+  app.post("/api/bots", async (c) => {
+    if (!ctx.db) {
+      return c.json({ error: "not_configured" }, 503);
+    }
+
+    const org = await requireActiveOrganization(c, ctx.db);
+    if (org.error) {
+      return org.error;
+    }
+
+    const body = botCreateBodySchema.parse(await c.req.json());
+
+    try {
+      const bot = await createTelegramBot(
+        ctx.db,
+        org.organizationId,
+        body.token
+      );
+      return c.json({ bot }, 201);
+    } catch (error) {
+      const response = lifecycleResponse(error);
+      return c.json(response.body, response.status as 400);
+    }
+  });
+
+  app.patch("/api/bots/:botId", async (c) => {
+    if (!ctx.db) {
+      return c.json({ error: "not_configured" }, 503);
+    }
+
+    const org = await requireActiveOrganization(c, ctx.db);
+    if (org.error) {
+      return org.error;
+    }
+
+    const botId = c.req.param("botId");
+    const user = c.get("user");
+    if (!user) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    const body = botPatchBodySchema.parse(await c.req.json());
+
+    try {
+      const existing = await assertBotOrgAccess(
+        ctx.db,
+        user.id,
+        botId,
+        org.organizationId
+      );
+      const row = await updateBotEnabled(ctx.db, existing.id, body.enabled);
+      if (!row) {
+        return c.json({ error: "not_found" }, 404);
+      }
+      return c.json({ bot: toSafeBot(row) });
+    } catch (error) {
+      const response = orgAccessResponse(error);
+      return c.json(response.body, response.status);
+    }
+  });
+
+  app.delete("/api/bots/:botId", async (c) => {
+    if (!ctx.db) {
+      return c.json({ error: "not_configured" }, 503);
+    }
+
+    const org = await requireActiveOrganization(c, ctx.db);
+    if (org.error) {
+      return org.error;
+    }
+
+    const botId = c.req.param("botId");
+    const user = c.get("user");
+    if (!user) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    try {
+      const bot = await assertBotOrgAccess(
+        ctx.db,
+        user.id,
+        botId,
+        org.organizationId
+      );
+      await deleteTelegramBot(ctx.db, bot);
+      return c.json({ ok: true });
+    } catch (error) {
+      if (error instanceof BotLifecycleError) {
+        const response = lifecycleResponse(error);
+        return c.json(response.body, response.status as 400);
+      }
+      const response = orgAccessResponse(error);
+      return c.json(response.body, response.status);
+    }
+  });
+
   app.get("/api/rooms", async (c) => {
     if (!ctx.db) {
       return c.json({ error: "not_configured" }, 503);
     }
 
-    const rows = await ctx.db.query.rooms.findMany({
-      orderBy: (table, { desc: descOp }) => descOp(table.updatedAt),
-    });
+    const org = await requireActiveOrganization(c, ctx.db);
+    if (org.error) {
+      return org.error;
+    }
 
+    const rows = await listRoomsForOrganization(ctx.db, org.organizationId);
     return c.json({ rooms: rows });
   });
 
@@ -73,16 +271,19 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
       return c.json({ error: "not_configured" }, 503);
     }
 
-    const roomId = c.req.param("roomId");
-    const row = await ctx.db.query.rooms.findFirst({
-      where: eq(rooms.id, roomId),
-    });
-
-    if (!row) {
-      return c.json({ error: "not_found" }, 404);
+    const user = c.get("user");
+    if (!user) {
+      return c.json({ error: "unauthorized" }, 401);
     }
 
-    return c.json({ room: row });
+    const roomId = c.req.param("roomId");
+    try {
+      const row = await assertRoomOrgAccess(ctx.db, user.id, roomId);
+      return c.json({ room: row });
+    } catch (error) {
+      const response = orgAccessResponse(error);
+      return c.json(response.body, response.status);
+    }
   });
 
   app.get("/api/rooms/:roomId/entities", async (c) => {
@@ -91,6 +292,11 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const query = entityQuerySchema.parse({
       status: c.req.query("status"),
       type: c.req.query("type"),
@@ -113,6 +319,11 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const rows = await ctx.db.query.actionLogs.findMany({
       where: eq(actionLogs.roomId, roomId),
       orderBy: (table, { desc: descOp }) => descOp(table.createdAt),
@@ -128,6 +339,11 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const rows = await ctx.db.query.reviewQueue.findMany({
       where: eq(reviewQueue.roomId, roomId),
       orderBy: (table, { desc: descOp }) => descOp(table.createdAt),
@@ -142,6 +358,11 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const threads = await ctx.db.query.conversationThreads.findMany({
       where: eq(conversationThreads.roomId, roomId),
       orderBy: (table, { desc: descOp }) => descOp(table.updatedAt),
@@ -171,6 +392,11 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const query = bakeryShadowQuerySchema.parse({
       from: c.req.query("from"),
       to: c.req.query("to"),
@@ -234,6 +460,11 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const entityId = c.req.param("entityId");
     const body = entityPatchBodySchema.parse(await c.req.json());
 
@@ -330,6 +561,12 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
+    const room = access.room;
     const reviewId = c.req.param("reviewId");
     const item = await ctx.db.query.reviewQueue.findFirst({
       where: eq(reviewQueue.id, reviewId),
@@ -339,16 +576,12 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
       return c.json({ error: "not_found" }, 404);
     }
 
-    const room = await ctx.db.query.rooms.findFirst({
-      where: eq(rooms.id, roomId),
-    });
-    if (!room) {
-      return c.json({ error: "room_not_found" }, 404);
-    }
-
     const normalizedRoom = {
       id: room.id,
-      accountId: room.accountId,
+      organizationId: room.organizationId,
+      botId: room.botId,
+      chatTitle: room.chatTitle,
+      enabled: room.enabled,
       externalThreadId: room.externalThreadId,
       source: room.source,
       mode: room.mode,
@@ -397,15 +630,14 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     }
 
     const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
     const body = roomConfigPatchBodySchema.parse(await c.req.json());
 
-    const existingRoom = await ctx.db.query.rooms.findFirst({
-      where: eq(rooms.id, roomId),
-    });
-
-    if (!existingRoom) {
-      return c.json({ error: "not_found" }, 404);
-    }
+    const existingRoom = access.room;
 
     const nextConfig = normalizeRoomConfig({
       ...existingRoom.config,
@@ -427,7 +659,10 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
 
     ctx.roomCache.set(roomId, {
       id: row.id,
-      accountId: row.accountId,
+      organizationId: row.organizationId,
+      botId: row.botId,
+      chatTitle: row.chatTitle,
+      enabled: row.enabled,
       externalThreadId: row.externalThreadId,
       source: row.source,
       mode: row.mode,
@@ -435,6 +670,57 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     });
 
     return c.json({ room: row });
+  });
+
+  app.patch("/api/rooms/:roomId", async (c) => {
+    if (!ctx.db) {
+      return c.json({ error: "not_configured" }, 503);
+    }
+
+    const roomId = c.req.param("roomId");
+    const access = await requireRoomAccess(c, ctx.db, roomId);
+    if (access.error) {
+      return access.error;
+    }
+
+    const body = roomPatchBodySchema.parse(await c.req.json());
+
+    const [row] = await ctx.db
+      .update(rooms)
+      .set({
+        enabled: body.enabled,
+        updatedAt: new Date(),
+      })
+      .where(eq(rooms.id, roomId))
+      .returning();
+
+    if (!row) {
+      return c.json({ error: "not_found" }, 404);
+    }
+
+    ctx.roomCache.set(roomId, {
+      id: row.id,
+      organizationId: row.organizationId,
+      botId: row.botId,
+      chatTitle: row.chatTitle,
+      enabled: row.enabled,
+      externalThreadId: row.externalThreadId,
+      source: row.source,
+      mode: row.mode,
+      config: normalizeRoomConfig(row.config),
+    });
+
+    return c.json({
+      room: {
+        id: row.id,
+        chatTitle: row.chatTitle,
+        externalThreadId: row.externalThreadId,
+        mode: row.mode,
+        enabled: row.enabled,
+        botId: row.botId,
+        updatedAt: row.updatedAt,
+      },
+    });
   });
 
   return app;

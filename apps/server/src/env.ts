@@ -47,7 +47,8 @@ const envSchema = z
     UPSTASH_REALTIME_URL: optionalUrl(),
     UPSTASH_REALTIME_TOKEN: optionalString(),
     CRON_SECRET: optionalString(),
-    DEFAULT_ACCOUNT_ID: z.string().min(1).default("default"),
+    BOT_TOKEN_ENCRYPTION_KEY: optionalString(),
+    DEFAULT_ORGANIZATION_ID: z.string().min(1).default("default"),
     BUFFER_SILENCE_MS: z.coerce.number().int().positive().default(300_000),
     BUFFER_MAX_CHARS: z.coerce.number().int().positive().default(8000),
     BUFFER_LEASE_MS: z.coerce.number().int().positive().default(60_000),
@@ -60,6 +61,7 @@ const envSchema = z
     }, z.string().min(32).optional()),
     BETTER_AUTH_URL: optionalUrl(),
     WEB_APP_URL: optionalUrl(),
+    PUBLIC_URL: optionalUrl(),
     AUTH_ALLOW_SIGN_UP: z
       .enum(["true", "false"])
       .default("true")
@@ -81,14 +83,12 @@ const envSchema = z
     if (value.NODE_ENV === "production") {
       const required: Array<keyof typeof value> = [
         "DATABASE_URL",
-        "TELEGRAM_BOT_TOKEN",
-        "TELEGRAM_WEBHOOK_SECRET",
-        "TELEGRAM_BOT_USER_ID",
-        "TELEGRAM_BOT_USERNAME",
+        "BOT_TOKEN_ENCRYPTION_KEY",
         "OPENROUTER_API_KEY",
         "BETTER_AUTH_SECRET",
         "BETTER_AUTH_URL",
         "WEB_APP_URL",
+        "PUBLIC_URL",
       ];
 
       for (const key of required) {

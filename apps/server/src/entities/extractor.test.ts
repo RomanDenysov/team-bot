@@ -6,7 +6,10 @@ import { createExtractorPort } from "../entities/extractor";
 describe("createExtractorPort", () => {
   const room: Room = {
     id: "room-1",
-    accountId: "default",
+    organizationId: "default",
+    botId: "00000000-0000-4000-8000-000000000004",
+    chatTitle: null,
+    enabled: true,
     externalThreadId: "123",
     source: "telegram",
     mode: "ambient",

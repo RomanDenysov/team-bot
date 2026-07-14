@@ -26,7 +26,10 @@ import { runCompactionBatch } from "./compaction";
 describe("runCompactionBatch", () => {
   const room: Room = {
     id: "room-compact",
-    accountId: "default",
+    organizationId: "default",
+    botId: "00000000-0000-4000-8000-000000000002",
+    chatTitle: null,
+    enabled: true,
     externalThreadId: "123",
     source: "telegram",
     mode: "ambient",

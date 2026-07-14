@@ -1,8 +1,22 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
-CREATE TYPE "public"."source" AS ENUM('telegram', 'slack', 'web');
-CREATE TYPE "public"."room_mode" AS ENUM('ambient', 'summoned');
-CREATE TYPE "public"."entity_status" AS ENUM('active', 'cancelled');
+DO $$ BEGIN
+  CREATE TYPE "public"."source" AS ENUM('telegram', 'slack', 'web');
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  CREATE TYPE "public"."room_mode" AS ENUM('ambient', 'summoned');
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+  CREATE TYPE "public"."entity_status" AS ENUM('active', 'cancelled');
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS "rooms" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

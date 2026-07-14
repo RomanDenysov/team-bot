@@ -5,12 +5,28 @@ import {
   type Room,
 } from "@repo/core/domain/types";
 import type { Deps } from "@repo/core/flow/pipeline";
+import type { Database } from "@repo/db";
 import { Hono } from "hono";
+import type { ResolvedTelegramBot } from "../bots/resolve";
 import { createTelegramRoutes } from "../routes/telegram";
+import { processTelegramWebhook } from "../routes/telegram-handler";
+
+const TEST_BOT_ID = "00000000-0000-4000-8000-000000000010";
+const TEST_BOT: ResolvedTelegramBot = {
+  id: TEST_BOT_ID,
+  organizationId: "default",
+  token: "test-token",
+  webhookSecret: "expected-secret",
+  botUserId: 999,
+  botUsername: "bot",
+};
 
 const TEST_ROOM: Room = {
   id: "room-created",
-  accountId: "default",
+  organizationId: "default",
+  botId: TEST_BOT_ID,
+  chatTitle: null,
+  enabled: true,
   externalThreadId: "-1001",
   source: "telegram",
   mode: "ambient",
@@ -50,12 +66,15 @@ function createWebhookDeps(
       return null;
     },
     async resolveRoom() {
-      return null;
+      return TEST_ROOM;
     },
     async createRoom(input) {
       return {
         id: TEST_ROOM.id,
-        accountId: input.accountId,
+        organizationId: input.organizationId,
+        botId: input.botId,
+        chatTitle: input.chatTitle ?? null,
+        enabled: input.enabled,
         externalThreadId: input.externalThreadId,
         source: input.source,
         mode: input.mode,
@@ -143,12 +162,12 @@ function createWebhookDeps(
   };
 }
 
-function createTestApp(deps: Deps | null) {
+function createTestApp(deps: Deps | null, db: Database | null = null) {
   const app = new Hono();
   app.route(
     "/",
     createTelegramRoutes({
-      db: null,
+      db,
       deps,
       roomCache: new Map(),
       roomChatMap: new Map(),
@@ -175,6 +194,7 @@ describe("telegram webhook", () => {
   const previousSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
   const previousBotUser = process.env.TELEGRAM_BOT_USER_ID;
   const previousBotUsername = process.env.TELEGRAM_BOT_USERNAME;
+  const previousEncryptionKey = process.env.BOT_TOKEN_ENCRYPTION_KEY;
 
   afterAll(() => {
     if (previousSecret === undefined) {
@@ -194,15 +214,58 @@ describe("telegram webhook", () => {
     } else {
       process.env.TELEGRAM_BOT_USERNAME = previousBotUsername;
     }
+
+    if (previousEncryptionKey === undefined) {
+      delete process.env.BOT_TOKEN_ENCRYPTION_KEY;
+    } else {
+      process.env.BOT_TOKEN_ENCRYPTION_KEY = previousEncryptionKey;
+    }
   });
 
-  test("rejects invalid secret before processing when secret configured", async () => {
-    if (!previousSecret) {
-      return;
-    }
+  test("returns 404 for unknown bot", async () => {
+    const db = {
+      query: {
+        bots: {
+          findFirst: async () => null,
+        },
+      },
+    } as unknown as Database;
 
-    const app = createTestApp(null);
-    const response = await app.request("/webhooks/telegram", {
+    const app = createTestApp(createWebhookDeps(), db);
+    const response = await app.request(`/webhooks/telegram/${TEST_BOT_ID}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ update_id: 1 }),
+    });
+
+    expect(response.status).toBe(404);
+  });
+
+  test("returns 401 for wrong bot webhook secret", async () => {
+    const db = {
+      query: {
+        bots: {
+          findFirst: async () => ({
+            id: TEST_BOT_ID,
+            organizationId: "default",
+            source: "telegram",
+            token: "plain:plain:plain",
+            externalBotId: "999",
+            username: "bot",
+            webhookSecret: "expected-secret",
+            enabled: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }),
+        },
+      },
+    } as unknown as Database;
+
+    process.env.BOT_TOKEN_ENCRYPTION_KEY =
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    const app = createTestApp(createWebhookDeps(), db);
+    const response = await app.request(`/webhooks/telegram/${TEST_BOT_ID}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -215,8 +278,8 @@ describe("telegram webhook", () => {
   });
 
   test("rejects malformed JSON", async () => {
-    const app = createTestApp(createWebhookDeps());
-    const response = await app.request("/webhooks/telegram", {
+    const app = createTestApp(createWebhookDeps(), {} as Database);
+    const response = await app.request(`/webhooks/telegram/${TEST_BOT_ID}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{not-json",
@@ -225,132 +288,191 @@ describe("telegram webhook", () => {
     expect(response.status).toBe(400);
   });
 
-  test("skips unsupported updates without throwing", async () => {
-    const app = createTestApp(createWebhookDeps());
+  test("creates disabled rooms for unknown chats", async () => {
+    let createdEnabled: boolean | undefined;
 
-    const response = await app.request("/webhooks/telegram", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ update_id: 2 }),
+    const deps = createWebhookDeps({
+      store: {
+        async resolveRoom() {
+          return null;
+        },
+        async createRoom(input) {
+          createdEnabled = input.enabled;
+          return {
+            id: "room-new",
+            organizationId: input.organizationId,
+            botId: input.botId,
+            chatTitle: input.chatTitle ?? null,
+            enabled: input.enabled,
+            externalThreadId: input.externalThreadId,
+            source: input.source,
+            mode: input.mode,
+            config: normalizeRoomConfig(input.config),
+          };
+        },
+      },
     });
 
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as { skipped?: string };
-    expect(payload.skipped).toBe("unsupported_update");
+    const result = await processTelegramWebhook(
+      {
+        db: null,
+        deps,
+        roomCache: new Map(),
+        roomChatMap: new Map(),
+      },
+      TEST_BOT,
+      mentionUpdate("@bot hello")
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(createdEnabled).toBe(false);
+  });
+
+  test("no-ops for disabled rooms without replying", async () => {
+    let sent = false;
+
+    const deps = createWebhookDeps({
+      store: {
+        async resolveRoom() {
+          return {
+            ...TEST_ROOM,
+            enabled: false,
+          };
+        },
+        async saveMessage() {
+          throw new Error("should not persist");
+        },
+      },
+      chat: {
+        async send() {
+          sent = true;
+        },
+      },
+    });
+
+    const result = await processTelegramWebhook(
+      {
+        db: null,
+        deps,
+        roomCache: new Map(),
+        roomChatMap: new Map(),
+      },
+      TEST_BOT,
+      mentionUpdate("@bot hello")
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(sent).toBe(false);
   });
 
   test("returns duplicate without reprocessing", async () => {
-    const app = createTestApp(
-      createWebhookDeps({
-        store: {
-          async seenBefore() {
-            return true;
-          },
-          async resolveRoom() {
-            return {
-              id: "room-1",
-              accountId: "default",
-              externalThreadId: "-1001",
-              source: "telegram",
-              mode: "ambient",
-              config: DEFAULT_ROOM_CONFIG,
-            };
-          },
-          async saveMessage() {
-            throw new Error("should not save duplicate");
-          },
+    const deps = createWebhookDeps({
+      store: {
+        async seenBefore() {
+          return true;
         },
-      })
-    );
-
-    process.env.TELEGRAM_BOT_USER_ID = "999";
-    process.env.TELEGRAM_BOT_USERNAME = "bot";
-
-    const response = await app.request("/webhooks/telegram", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(mentionUpdate("@bot hello")),
+        async resolveRoom() {
+          return TEST_ROOM;
+        },
+        async saveMessage() {
+          throw new Error("should not save duplicate");
+        },
+      },
     });
 
-    expect(response.status).toBe(200);
-    const payload = (await response.json()) as { duplicate?: boolean };
-    expect(payload.duplicate).toBe(true);
+    const result = await processTelegramWebhook(
+      {
+        db: null,
+        deps,
+        roomCache: new Map(),
+        roomChatMap: new Map(),
+      },
+      TEST_BOT,
+      mentionUpdate("@bot hello")
+    );
+
+    expect(result).toEqual({ ok: true, duplicate: true });
   });
 
   test("processes mention messages", async () => {
     let sent = "";
 
-    const app = createTestApp(
-      createWebhookDeps({
-        chat: {
-          async send(_roomId, text) {
-            sent = text;
-          },
+    const deps = createWebhookDeps({
+      chat: {
+        async send(_roomId, text) {
+          sent = text;
         },
-      })
-    );
-
-    process.env.TELEGRAM_BOT_USER_ID = "999";
-    process.env.TELEGRAM_BOT_USERNAME = "bot";
-
-    const response = await app.request("/webhooks/telegram", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(mentionUpdate("@bot ping")),
+      },
     });
 
-    expect(response.status).toBe(200);
+    await processTelegramWebhook(
+      {
+        db: null,
+        deps,
+        roomCache: new Map(),
+        roomChatMap: new Map(),
+      },
+      TEST_BOT,
+      mentionUpdate("@bot ping")
+    );
+
     expect(sent).toBe("assistant reply");
   });
 
   test("processes /list command", async () => {
     let sent = "";
 
-    const app = createTestApp(
-      createWebhookDeps({
-        store: {
-          async resolveRoom() {
-            return {
-              id: "room-3",
-              accountId: "default",
-              externalThreadId: "-1003",
-              source: "telegram",
-              mode: "summoned",
-              config: normalizeRoomConfig({
-                entitySchemas: ["shopping-list@1"],
-              }),
-            };
-          },
+    const deps = createWebhookDeps({
+      store: {
+        async resolveRoom() {
+          return {
+            id: "room-3",
+            organizationId: "default",
+            botId: TEST_BOT_ID,
+            chatTitle: null,
+            enabled: true,
+            externalThreadId: "-1003",
+            source: "telegram",
+            mode: "summoned",
+            config: normalizeRoomConfig({
+              entitySchemas: ["shopping-list@1"],
+            }),
+          };
         },
-        entities: {
-          async listActive() {
-            return [
-              {
-                id: "e1",
-                entityType: "shopping-item",
-                data: { item: "milk" },
-                status: "active",
-                dedupeKey: "milk",
-                updatedAt: new Date(),
-              },
-            ];
-          },
-          async reconcile() {
-            return [];
-          },
+      },
+      entities: {
+        async listActive() {
+          return [
+            {
+              id: "e1",
+              entityType: "shopping-item",
+              data: { item: "milk" },
+              status: "active",
+              dedupeKey: "milk",
+              updatedAt: new Date(),
+            },
+          ];
         },
-        chat: {
-          async send(_roomId, text) {
-            sent = text;
-          },
+        async reconcile() {
+          return [];
         },
-      })
-    );
+      },
+      chat: {
+        async send(_roomId, text) {
+          sent = text;
+        },
+      },
+    });
 
-    const response = await app.request("/webhooks/telegram", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    await processTelegramWebhook(
+      {
+        db: null,
+        deps,
+        roomCache: new Map(),
+        roomChatMap: new Map(),
+      },
+      TEST_BOT,
+      {
         update_id: 11,
         message: {
           message_id: 11,
@@ -360,10 +482,9 @@ describe("telegram webhook", () => {
           from: { id: 7, is_bot: false, first_name: "Bob" },
           entities: [{ type: "bot_command", offset: 0, length: 5 }],
         },
-      }),
-    });
+      }
+    );
 
-    expect(response.status).toBe(200);
     expect(sent).toContain("milk");
   });
 });

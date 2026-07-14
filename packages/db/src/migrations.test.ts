@@ -16,4 +16,15 @@ describe("db migrations", () => {
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "auth_users"');
     expect(sql).toContain('CREATE TABLE IF NOT EXISTS "auth_sessions"');
   });
+
+  test("organizations migration adds bots, org tables, and room tenancy", () => {
+    const sql = readFileSync(
+      join(migrationsDir, "0002_organizations.sql"),
+      "utf8"
+    );
+    expect(sql).toContain('"auth_organizations"');
+    expect(sql).toContain('"enabled" boolean DEFAULT true NOT NULL');
+    expect(sql).toContain('"rooms_bot_external_thread_idx"');
+    expect(sql).toContain('ALTER COLUMN "bot_id" SET NOT NULL');
+  });
 });

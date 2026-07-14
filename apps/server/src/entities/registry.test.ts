@@ -9,7 +9,10 @@ import { renderRoomLists } from "../entities/registry";
 describe("entity registry", () => {
   const room: Room = {
     id: "room-1",
-    accountId: "default",
+    organizationId: "default",
+    botId: "00000000-0000-4000-8000-000000000005",
+    chatTitle: null,
+    enabled: true,
     externalThreadId: "123",
     source: "telegram",
     mode: "ambient",

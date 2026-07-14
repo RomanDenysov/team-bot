@@ -15,6 +15,20 @@
       "when": 1730000001000,
       "tag": "0001_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1730000002000,
+      "tag": "0002_organizations",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1784032958928,
+      "tag": "0003_grey_nocturne",
+      "breakpoints": true
     }
   ]
 }

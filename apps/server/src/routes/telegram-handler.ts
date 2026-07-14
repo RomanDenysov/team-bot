@@ -1,27 +1,19 @@
 import type { Room } from "@repo/core/domain/types";
 import { handleMessage } from "@repo/core/flow/pipeline";
 import {
+  displayNameFromTelegramChat,
   displayNameFromTelegramUser,
   normalizeTelegramUpdate,
   type TelegramUpdate,
 } from "../adapters/telegram";
+import type { ResolvedTelegramBot } from "../bots/resolve";
 import type { AppContext } from "../composition";
-import { env } from "../env";
-
-function resolveBotCredentials(): {
-  botUserId: number;
-  botUsername: string | undefined;
-} {
-  return {
-    botUserId:
-      env.TELEGRAM_BOT_USER_ID ?? Number(process.env.TELEGRAM_BOT_USER_ID ?? 0),
-    botUsername: env.TELEGRAM_BOT_USERNAME ?? process.env.TELEGRAM_BOT_USERNAME,
-  };
-}
 
 async function resolveTelegramRoom(
   ctx: AppContext,
-  externalThreadId: string
+  bot: ResolvedTelegramBot,
+  externalThreadId: string,
+  chatTitle: string
 ): Promise<Room> {
   const store = ctx.deps?.store;
   if (!store) {
@@ -29,9 +21,12 @@ async function resolveTelegramRoom(
   }
 
   const room =
-    (await store.resolveRoom("telegram", externalThreadId)) ??
+    (await store.resolveRoom(bot.id, externalThreadId)) ??
     (await store.createRoom({
-      accountId: env.DEFAULT_ACCOUNT_ID,
+      organizationId: bot.organizationId,
+      botId: bot.id,
+      chatTitle,
+      enabled: false,
       externalThreadId,
       source: "telegram",
       mode: "ambient",
@@ -48,6 +43,7 @@ async function resolveTelegramRoom(
 
 export async function processTelegramWebhook(
   ctx: AppContext,
+  bot: ResolvedTelegramBot,
   update: TelegramUpdate
 ): Promise<Record<string, unknown>> {
   const deps = ctx.deps;
@@ -66,8 +62,17 @@ export async function processTelegramWebhook(
   }
 
   const externalThreadId = String(message.chat.id);
-  let room = await resolveTelegramRoom(ctx, externalThreadId);
-  const { botUserId, botUsername } = resolveBotCredentials();
+  const chatTitle = displayNameFromTelegramChat(message.chat);
+  const room = await resolveTelegramRoom(
+    ctx,
+    bot,
+    externalThreadId,
+    chatTitle
+  );
+
+  if (!room.enabled) {
+    return { ok: true };
+  }
 
   const participant = await store.upsertParticipant(
     room.id,
@@ -79,8 +84,8 @@ export async function processTelegramWebhook(
     update,
     roomId: room.id,
     participantId: participant.id,
-    botUserId,
-    botUsername,
+    botUserId: bot.botUserId,
+    botUsername: bot.botUsername,
     resolveReplyToMessageId: async (externalMessageId) => {
       const stored = await store.resolveMessageByExternalId(
         room.id,
@@ -117,8 +122,8 @@ export async function processTelegramWebhook(
 
   await handleMessage(incoming, room, deps);
 
-  room = (await store.resolveRoom("telegram", externalThreadId)) ?? room;
-  ctx.roomCache.set(room.id, room);
+  const refreshed = (await store.resolveRoom(bot.id, externalThreadId)) ?? room;
+  ctx.roomCache.set(refreshed.id, refreshed);
 
   return { ok: true };
 }

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { sql } from "drizzle-orm";
 import { createDb } from "./client";
 import { createEntityStore } from "./entities";
 import { createIndexing } from "./indexing";
+import { bots } from "./schema";
 import { createStore } from "./store";
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
@@ -26,8 +28,29 @@ describeIntegration("db integration", () => {
     const store = createStore(db);
     const indexing = createIndexing(db, embedding);
 
+    await db.execute(sql`
+      INSERT INTO auth_organizations (id, name, slug, created_at)
+      VALUES ('integration', 'integration', 'integration', now())
+      ON CONFLICT (id) DO NOTHING
+    `);
+
+    const [bot] = await db
+      .insert(bots)
+      .values({
+        organizationId: "integration",
+        source: "web",
+        enabled: true,
+      })
+      .returning();
+
+    if (!bot) {
+      throw new Error("failed to create integration bot");
+    }
+
     const room = await store.createRoom({
-      accountId: "integration",
+      organizationId: "integration",
+      botId: bot.id,
+      enabled: true,
       externalThreadId: `thread-${crypto.randomUUID()}`,
       source: "web",
       mode: "ambient",
@@ -69,8 +92,29 @@ describeIntegration("db integration", () => {
     const store = createStore(db);
     const entities = createEntityStore(db);
 
+    await db.execute(sql`
+      INSERT INTO auth_organizations (id, name, slug, created_at)
+      VALUES ('integration', 'integration', 'integration', now())
+      ON CONFLICT (id) DO NOTHING
+    `);
+
+    const [bot] = await db
+      .insert(bots)
+      .values({
+        organizationId: "integration",
+        source: "web",
+        enabled: true,
+      })
+      .returning();
+
+    if (!bot) {
+      throw new Error("failed to create integration bot");
+    }
+
     const room = await store.createRoom({
-      accountId: "integration",
+      organizationId: "integration",
+      botId: bot.id,
+      enabled: true,
       externalThreadId: `entity-${crypto.randomUUID()}`,
       source: "web",
       mode: "ambient",

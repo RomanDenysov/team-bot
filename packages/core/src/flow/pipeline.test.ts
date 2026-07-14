@@ -10,7 +10,9 @@ import { handleMessage } from "./pipeline";
 
 const ROOM: Room = {
   id: "room-1",
-  accountId: "acct",
+  organizationId: "acct",
+  botId: "00000000-0000-4000-8000-000000000001",
+  enabled: true,
   externalThreadId: "chat-1",
   source: "telegram",
   mode: "summoned",
@@ -304,6 +306,15 @@ describe("handleMessage", () => {
 
     expect(scheduled).toBe(true);
     expect(progressSteps).not.toContain("index");
+  });
+
+  test("no-ops for disabled rooms", async () => {
+    const { deps, progressSteps } = createDeps();
+    const disabledRoom: Room = { ...ROOM, enabled: false };
+
+    await handleMessage(incoming(), disabledRoom, deps);
+
+    expect(progressSteps).toHaveLength(0);
   });
 
   test("propagates LLM failures", async () => {

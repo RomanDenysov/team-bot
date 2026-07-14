@@ -18,7 +18,8 @@ import { createOpenRouterAdapter } from "./adapters/openrouter";
 import { createProgressPort } from "./adapters/progress";
 import { createRedisBuffer } from "./adapters/redis-buffer";
 import { createRulesRouter } from "./adapters/rules-router";
-import { createTelegramChatPort } from "./adapters/telegram";
+import { createDynamicTelegramChatPort } from "./adapters/telegram-chat";
+import { createBotTokenCrypto } from "./bots/resolve";
 import { getEmbedding } from "./embedding";
 import { createExtractorPort } from "./entities/extractor";
 import { renderRoomConfirmation, renderRoomLists } from "./entities/registry";
@@ -87,12 +88,11 @@ export function createAppContext(): AppContext {
   const router = createRulesRouter();
   const buffer = createBuffer();
 
-  const chat: ChatPort = env.TELEGRAM_BOT_TOKEN
-    ? createTelegramChatPort({
-        botToken: env.TELEGRAM_BOT_TOKEN,
-        resolveChatId: async (roomId) => roomChatMap.get(roomId) ?? null,
-      })
-    : requireProductionAdapter(createStubChat(), "TELEGRAM_BOT_TOKEN");
+  const chat: ChatPort = createDynamicTelegramChatPort({
+    db,
+    decrypt: createBotTokenCrypto().decrypt,
+    resolveChatId: async (roomId) => roomChatMap.get(roomId) ?? null,
+  });
 
   const extraction = createExtractorPort({
     llm,
@@ -161,7 +161,10 @@ export async function resolveRoomById(
 
   const room: Room = {
     id: row.id,
-    accountId: row.accountId,
+    organizationId: row.organizationId,
+    botId: row.botId,
+    chatTitle: row.chatTitle,
+    enabled: row.enabled,
     externalThreadId: row.externalThreadId,
     source: row.source,
     mode: row.mode,
@@ -175,15 +178,6 @@ function createStubLlm(): LLMPort {
   return {
     complete() {
       return Promise.resolve({ text: "LLM is not configured." });
-    },
-  };
-}
-
-function createStubChat(): ChatPort {
-  return {
-    send(roomId, text) {
-      console.info(`[chat stub] ${roomId}: ${text}`);
-      return Promise.resolve();
     },
   };
 }

@@ -88,10 +88,7 @@ export interface StorePort {
     roomId: string,
     externalUserId: string
   ): Promise<Participant | null>;
-  resolveRoom(
-    source: Room["source"],
-    externalThreadId: string
-  ): Promise<Room | null>;
+  resolveRoom(botId: string, externalThreadId: string): Promise<Room | null>;
   saveMessage(msg: IncomingMessage): Promise<StoredMessage>;
   seenBefore(roomId: string, externalMessageId: string): Promise<boolean>;
   upsertParticipant(

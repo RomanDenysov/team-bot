@@ -73,6 +73,10 @@ export async function handleMessage(
   room: Room,
   deps: Deps
 ): Promise<void> {
+  if (!room.enabled) {
+    return;
+  }
+
   const { progress } = deps;
 
   const dup = await step(progress, room.id, "dedup", () =>
