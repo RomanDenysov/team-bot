@@ -8,6 +8,8 @@ import { createApiRoutes, mountAuthRoutes } from "./routes/api";
 import { createCompactionRoutes } from "./routes/compaction";
 import { createHealthRoutes } from "./routes/health";
 import { createTelegramRoutes } from "./routes/telegram";
+import { startTelegramPolling } from "./workers/telegram-poll";
+import { usesTelegramWebhook } from "./telegram/delivery";
 
 const ctx = createAppContext();
 const app = new Hono();
@@ -46,9 +48,13 @@ app.route("/", createTelegramRoutes(ctx));
 app.route("/", createCompactionRoutes(ctx));
 app.route("/", createApiRoutes(ctx, auth));
 
-warmupEmbedding().catch((error) => {
-  console.warn("[embedding] warmup failed", error);
+warmupEmbedding().catch(() => {
+  // warmup errors are logged in embedding.ts
 });
+
+if (!usesTelegramWebhook()) {
+  startTelegramPolling(ctx);
+}
 
 export default {
   port: env.PORT,

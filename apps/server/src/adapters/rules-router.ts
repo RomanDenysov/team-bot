@@ -10,7 +10,7 @@ const COMMAND_PATTERN = /^\/([a-z0-9_-]+)(?:@\w+)?(?:\s|$)/i;
 /** Deterministic gate: mention / reply / command → engage; else ignore (but still memory-indexed). */
 export function createRulesRouter(): RouterPort {
   return {
-    classify(msg: IncomingMessage, room: Room): Promise<RouterDecision> {
+    classify(msg: IncomingMessage, _room: Room): Promise<RouterDecision> {
       const commandMatch = COMMAND_PATTERN.exec(msg.text.trim());
       if (commandMatch) {
         const rawCommand = commandMatch[1];
@@ -34,11 +34,7 @@ export function createRulesRouter(): RouterPort {
         return Promise.resolve({ action: "engage", reason: "reply_to_bot" });
       }
 
-      if (room.mode === "summoned") {
-        return Promise.resolve({ action: "ignore", reason: "question" });
-      }
-
-      return Promise.resolve({ action: "ignore", reason: "question" });
+      return Promise.resolve({ action: "ignore", reason: "noise" });
     },
   };
 }

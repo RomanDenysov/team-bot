@@ -1,3 +1,5 @@
+import type { TelegramUpdate } from "../adapters/telegram";
+
 export class TelegramApiError extends Error {
   description: string;
   status: number;
@@ -84,4 +86,22 @@ export async function deleteWebhook(token: string): Promise<void> {
   await callTelegramApi<boolean>(token, "deleteWebhook", {
     drop_pending_updates: false,
   });
+}
+
+export interface GetUpdatesOptions {
+  allowed_updates?: string[];
+  offset?: number;
+  timeout?: number;
+}
+
+export async function getUpdates(
+  token: string,
+  options: GetUpdatesOptions = {}
+): Promise<TelegramUpdate[]> {
+  const result = await callTelegramApi<TelegramUpdate[]>(token, "getUpdates", {
+    offset: options.offset,
+    timeout: options.timeout ?? 25,
+    allowed_updates: options.allowed_updates ?? ["message", "edited_message"],
+  });
+  return result;
 }

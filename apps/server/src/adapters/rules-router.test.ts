@@ -115,5 +115,100 @@ describe("createRulesRouter", () => {
     );
 
     expect(decision.action).toBe("ignore");
+    if (decision.action === "ignore") {
+      expect(decision.reason).toBe("noise");
+    }
+  });
+
+  test("reason matches action for representative inputs", async () => {
+    const engageReasons = new Set([
+      "direct_mention",
+      "reply_to_bot",
+      "question",
+      "task_signal",
+    ]);
+    const cases = [
+      {
+        label: "command",
+        msg: {
+          externalMessageId: "c1",
+          text: "/list",
+          mentionsBot: false,
+          isReplyToBot: false,
+        },
+        expectedAction: "command" as const,
+      },
+      {
+        label: "mention",
+        msg: {
+          externalMessageId: "c2",
+          text: "@bot hi",
+          mentionsBot: true,
+          isReplyToBot: false,
+        },
+        expectedAction: "engage" as const,
+      },
+      {
+        label: "reply",
+        msg: {
+          externalMessageId: "c3",
+          text: "thanks",
+          mentionsBot: false,
+          isReplyToBot: true,
+        },
+        expectedAction: "engage" as const,
+      },
+      {
+        label: "noise summoned",
+        msg: {
+          externalMessageId: "c4",
+          text: "Еуые",
+          mentionsBot: false,
+          isReplyToBot: false,
+        },
+        expectedAction: "ignore" as const,
+      },
+      {
+        label: "noise ambient",
+        msg: {
+          externalMessageId: "c5",
+          text: "test",
+          mentionsBot: false,
+          isReplyToBot: false,
+        },
+        expectedAction: "ignore" as const,
+        roomMode: "ambient" as const,
+      },
+    ];
+
+    for (const testCase of cases) {
+      const decision = await router.classify(
+        {
+          roomId: "room-1",
+          participantId: "p1",
+          externalMessageId: testCase.msg.externalMessageId,
+          text: testCase.msg.text,
+          timestamp: new Date(),
+          mentionsBot: testCase.msg.mentionsBot,
+          isReplyToBot: testCase.msg.isReplyToBot,
+          mentionsParticipantIds: [],
+          replyToMessageId: null,
+        },
+        { ...room, mode: testCase.roomMode ?? room.mode }
+      );
+
+      expect(decision.action).toBe(testCase.expectedAction);
+
+      if (decision.action === "ignore") {
+        expect(decision.reason).toBe("noise");
+      } else if (decision.action === "engage") {
+        expect(engageReasons.has(decision.reason)).toBe(true);
+      } else if (decision.action === "command") {
+        expect(decision.reason).toBe("command");
+      } else {
+        const _exhaustive: never = decision;
+        throw new Error(`unexpected decision: ${JSON.stringify(_exhaustive)}`);
+      }
+    }
   });
 });

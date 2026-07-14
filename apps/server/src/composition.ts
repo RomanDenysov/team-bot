@@ -12,6 +12,7 @@ import {
 } from "@repo/db";
 import { toStoredMessage } from "@repo/db/message-mapper";
 import { messages } from "@repo/db/schema";
+import { BGE_M3_MODEL } from "@repo/embeddings";
 import { Redis } from "@upstash/redis";
 import { asc, eq } from "drizzle-orm";
 import { createOpenRouterAdapter } from "./adapters/openrouter";
@@ -20,7 +21,7 @@ import { createRedisBuffer } from "./adapters/redis-buffer";
 import { createRulesRouter } from "./adapters/rules-router";
 import { createDynamicTelegramChatPort } from "./adapters/telegram-chat";
 import { createBotTokenCrypto } from "./bots/resolve";
-import { getEmbedding } from "./embedding";
+import { getEmbedding, getModelCacheDir } from "./embedding";
 import { createExtractorPort } from "./entities/extractor";
 import { renderRoomConfirmation, renderRoomLists } from "./entities/registry";
 import { env } from "./env";
@@ -77,12 +78,16 @@ export function createAppContext(): AppContext {
   const retrieval = createRetrieval(db);
   const entities = createEntityStore(db);
 
-  const llm: LLMPort = env.OPENROUTER_API_KEY
+  const openRouterApiKey = env.OPENROUTER_API_KEY;
+  const llmConfigured = Boolean(openRouterApiKey);
+  const llm: LLMPort = openRouterApiKey
     ? createOpenRouterAdapter({
-        apiKey: env.OPENROUTER_API_KEY,
+        apiKey: openRouterApiKey,
         appName: "team-bot-v1",
       })
     : requireProductionAdapter(createStubLlm(), "OPENROUTER_API_KEY");
+
+  logAiSubsystemStatus(llmConfigured);
 
   const progress = createProgressPort({ db });
   const router = createRulesRouter();
@@ -176,8 +181,25 @@ export async function resolveRoomById(
 
 function createStubLlm(): LLMPort {
   return {
-    complete() {
+    complete(input) {
+      console.warn("[llm] stub completion — OPENROUTER_API_KEY not set", {
+        model: input.model,
+        messageCount: input.messages.length,
+      });
       return Promise.resolve({ text: "LLM is not configured." });
     },
   };
+}
+
+function logAiSubsystemStatus(llmConfigured: boolean): void {
+  console.info("[ai] subsystem configured", {
+    embedding: {
+      model: BGE_M3_MODEL,
+      cacheDir: getModelCacheDir(),
+    },
+    llm: llmConfigured
+      ? { provider: "openrouter", model: env.OPENROUTER_MODEL }
+      : { provider: "stub", model: env.OPENROUTER_MODEL },
+    extraction: llmConfigured ? "enabled" : "stub",
+  });
 }

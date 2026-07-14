@@ -17,23 +17,14 @@ function formatDate(value: string) {
 }
 
 export default async function BotsPage() {
-  let bots: BotRow[] = [];
-  let error: string | null = null;
-
-  try {
-    const payload = await fetchJson<{ bots: BotRow[] }>("/api/bots");
-    bots = payload.bots;
-  } catch {
-    error = "Failed to load bots";
-  }
+  const payload = await fetchJson<{ bots: BotRow[] }>("/api/bots");
+  const bots = payload.bots;
 
   return (
     <main style={{ margin: "2rem auto", maxWidth: "56rem", padding: "0 1rem" }}>
       <h1>Bots</h1>
       <AppNav active="bots" />
       <AddBotForm />
-
-      {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
 
       {bots.length === 0 ? (
         <p>No bots yet. Paste a token from BotFather.</p>

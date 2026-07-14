@@ -1,5 +1,5 @@
 import type { EmbeddingPort } from "@repo/core/ports";
-import { createTransformersEmbedding } from "@repo/embeddings";
+import { BGE_M3_MODEL, createTransformersEmbedding } from "@repo/embeddings";
 import {
   ensureModelCacheDir,
   resolveModelCacheDir,
@@ -52,14 +52,29 @@ export function warmupEmbedding(): Promise<void> {
   }
 
   warmupState = "warming";
+  const startedAt = Date.now();
+  console.info("[embedding] warmup starting", {
+    model: BGE_M3_MODEL,
+    cacheDir: getModelCacheDir(),
+  });
+
   warmupPromise = getEmbedding()
     .embed(["warmup"])
     .then(() => {
       warmupState = "ready";
+      console.info("[embedding] warmup ready", {
+        model: BGE_M3_MODEL,
+        durationMs: Date.now() - startedAt,
+      });
     })
     .catch((error) => {
       warmupState = "error";
       warmupError = error instanceof Error ? error.message : "warmup failed";
+      console.error("[embedding] warmup failed", {
+        model: BGE_M3_MODEL,
+        durationMs: Date.now() - startedAt,
+        error: warmupError,
+      });
       throw error;
     });
 

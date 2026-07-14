@@ -39,6 +39,7 @@ import { createExtractorPort } from "../entities/extractor";
 import {
   assertBotOrgAccess,
   assertRoomOrgAccess,
+  getUserOrganizationIds,
   listBotsForOrganization,
   listRoomsForOrganization,
   OrgAccessError,
@@ -140,6 +141,44 @@ export function createApiRoutes(ctx: AppContext, auth: Auth | null) {
     c.set("user", session.user);
     c.set("session", session.session);
     await next();
+  });
+
+  app.get("/api/whoami", async (c) => {
+    const user = c.get("user");
+    const session = c.get("session");
+    if (!(user && session)) {
+      return c.json({ error: "unauthorized" }, 401);
+    }
+
+    const organizationIds = ctx.db
+      ? await getUserOrganizationIds(ctx.db, user.id)
+      : [];
+
+    let resolvedOrganizationId: string | null = null;
+    if (ctx.db) {
+      try {
+        resolvedOrganizationId = await resolveActiveOrganizationId(
+          ctx.db,
+          session,
+          user.id
+        );
+      } catch {
+        resolvedOrganizationId = null;
+      }
+    }
+
+    return c.json({
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+      },
+      session: {
+        activeOrganizationId: session.activeOrganizationId ?? null,
+        resolvedOrganizationId,
+      },
+      organizationIds,
+    });
   });
 
   app.get("/api/bots", async (c) => {

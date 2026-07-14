@@ -15,6 +15,13 @@ export function createOpenRouterAdapter(config: OpenRouterConfig): LLMPort {
 
   return {
     async complete(input: LLMRequest): Promise<LLMResponse> {
+      const startedAt = Date.now();
+      console.info("[llm] completion starting", {
+        model: input.model,
+        messageCount: input.messages.length,
+        json: input.json,
+      });
+
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -40,9 +47,13 @@ export function createOpenRouterAdapter(config: OpenRouterConfig): LLMPort {
 
         if (!response.ok) {
           const body = await response.text();
-          throw new Error(
-            `OpenRouter ${response.status}: ${body.slice(0, 200)}`
-          );
+          const error = `OpenRouter ${response.status}: ${body.slice(0, 200)}`;
+          console.error("[llm] completion failed", {
+            model: input.model,
+            durationMs: Date.now() - startedAt,
+            error,
+          });
+          throw new Error(error);
         }
 
         const payload = (await response.json()) as {
@@ -51,10 +62,35 @@ export function createOpenRouterAdapter(config: OpenRouterConfig): LLMPort {
         const text = payload.choices?.[0]?.message?.content;
 
         if (!text) {
-          throw new Error("OpenRouter returned empty completion");
+          const error = "OpenRouter returned empty completion";
+          console.error("[llm] completion failed", {
+            model: input.model,
+            durationMs: Date.now() - startedAt,
+            error,
+          });
+          throw new Error(error);
         }
 
+        console.info("[llm] completion ready", {
+          model: input.model,
+          durationMs: Date.now() - startedAt,
+          responseChars: text.length,
+        });
+
         return { text };
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          !error.message.startsWith("OpenRouter") &&
+          error.message !== "OpenRouter returned empty completion"
+        ) {
+          console.error("[llm] completion failed", {
+            model: input.model,
+            durationMs: Date.now() - startedAt,
+            error: error.message,
+          });
+        }
+        throw error;
       } finally {
         clearTimeout(timeout);
       }

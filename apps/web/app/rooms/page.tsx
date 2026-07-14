@@ -24,22 +24,13 @@ function formatDate(value: string | null) {
 }
 
 export default async function RoomsPage() {
-  let rooms: RoomRow[] = [];
-  let error: string | null = null;
-
-  try {
-    const payload = await fetchJson<{ rooms: RoomRow[] }>("/api/rooms");
-    rooms = payload.rooms;
-  } catch {
-    error = "Failed to load rooms";
-  }
+  const payload = await fetchJson<{ rooms: RoomRow[] }>("/api/rooms");
+  const rooms = payload.rooms;
 
   return (
     <main style={{ margin: "2rem auto", maxWidth: "72rem", padding: "0 1rem" }}>
       <h1>Rooms</h1>
       <AppNav active="rooms" />
-
-      {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
 
       {rooms.length === 0 ? (
         <p>No rooms yet. Add a bot, then message it in Telegram.</p>

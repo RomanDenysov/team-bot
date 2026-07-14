@@ -3,6 +3,42 @@ import { disentangleTier1 } from "@repo/core/flow/disentangle";
 import type { BufferPort, BufferWorkItem } from "@repo/core/ports/buffer";
 import type { Redis } from "@upstash/redis";
 
+/** Wire format for StoredMessage in Redis — Dates as epoch ms so JSON round-trips safely. */
+interface BufferedStoredMessage
+  extends Omit<StoredMessage, "timestamp" | "indexedAt"> {
+  indexedAtMs: number | null;
+  timestampMs: number;
+}
+
+function serializeStoredMessage(message: StoredMessage): BufferedStoredMessage {
+  const { timestamp, indexedAt, ...rest } = message;
+  return {
+    ...rest,
+    timestampMs: timestamp.getTime(),
+    indexedAtMs: indexedAt?.getTime() ?? null,
+  };
+}
+
+function reviveTimestamp(value: number | string): Date {
+  if (typeof value === "number") {
+    return new Date(value);
+  }
+  return new Date(value);
+}
+
+function deserializeStoredMessage(raw: BufferedStoredMessage): StoredMessage {
+  const { timestampMs, indexedAtMs, ...rest } = raw;
+  return {
+    ...rest,
+    timestamp: reviveTimestamp(timestampMs),
+    indexedAt: indexedAtMs === null ? null : reviveTimestamp(indexedAtMs),
+  };
+}
+
+function readBacklog(raw: BufferedStoredMessage[] | null): StoredMessage[] {
+  return (raw ?? []).map(deserializeStoredMessage);
+}
+
 const KEY_VERSION = "v1";
 const DUE_KEY = `buffer:${KEY_VERSION}:due`;
 const WORK_PREFIX = `buffer:${KEY_VERSION}:work:`;
@@ -33,11 +69,15 @@ export function createRedisBuffer(config: RedisBufferConfig): BufferPort {
   return {
     async scheduleMessage(roomId, message) {
       const roomKey = `${ROOM_PREFIX}${roomId}`;
-      const backlog = (
-        (await config.redis.get<StoredMessage[]>(roomKey)) ?? []
+      const backlog = readBacklog(
+        await config.redis.get<BufferedStoredMessage[]>(roomKey)
       ).concat(message);
 
-      await config.redis.set(roomKey, backlog, { ex: 60 * 60 * 24 });
+      await config.redis.set(
+        roomKey,
+        backlog.map(serializeStoredMessage),
+        { ex: 60 * 60 * 24 }
+      );
 
       const threads = disentangleTier1(
         backlog.map((item) => ({

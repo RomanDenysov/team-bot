@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { WhoIamButton } from "./components/who-iam-button";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -25,6 +26,15 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            padding: "0.5rem 1rem",
+          }}
+        >
+          <WhoIamButton />
+        </header>
         {children}
       </body>
     </html>

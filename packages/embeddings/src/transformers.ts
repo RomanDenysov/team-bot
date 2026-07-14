@@ -69,10 +69,33 @@ export function createTransformersEmbeddingFromFactory(
   let runnerPromise: Promise<FeatureExtractionRunner> | undefined;
 
   async function getRunner(): Promise<FeatureExtractionRunner> {
-    runnerPromise ??= factory(config.model, {
-      cache_dir: config.cacheDir,
-      dtype: config.dtype,
-    });
+    if (!runnerPromise) {
+      const loadStartedAt = Date.now();
+      console.info("[embedding] model load starting", {
+        model: config.model,
+        cacheDir: config.cacheDir,
+      });
+      runnerPromise = factory(config.model, {
+        cache_dir: config.cacheDir,
+        dtype: config.dtype,
+      })
+        .then((runner) => {
+          console.info("[embedding] model load ready", {
+            model: config.model,
+            durationMs: Date.now() - loadStartedAt,
+          });
+          return runner;
+        })
+        .catch((error) => {
+          console.error("[embedding] model load failed", {
+            model: config.model,
+            durationMs: Date.now() - loadStartedAt,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          runnerPromise = undefined;
+          throw error;
+        });
+    }
 
     try {
       return await runnerPromise;
@@ -91,6 +114,12 @@ export function createTransformersEmbeddingFromFactory(
         return [];
       }
 
+      const startedAt = Date.now();
+      console.info("[embedding] embed starting", {
+        model: config.model,
+        count: texts.length,
+      });
+
       let output: EmbeddingTensor;
       try {
         const runner = await getRunner();
@@ -98,7 +127,19 @@ export function createTransformersEmbeddingFromFactory(
           normalize: true,
           pooling: "cls",
         });
+        console.info("[embedding] embed ready", {
+          model: config.model,
+          count: texts.length,
+          dimensions: config.dimensions,
+          durationMs: Date.now() - startedAt,
+        });
       } catch (error) {
+        console.error("[embedding] embed failed", {
+          model: config.model,
+          count: texts.length,
+          durationMs: Date.now() - startedAt,
+          error: error instanceof Error ? error.message : String(error),
+        });
         throw new Error(`Local embedding failed for ${config.model}`, {
           cause: error,
         });

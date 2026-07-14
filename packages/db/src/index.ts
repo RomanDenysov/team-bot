@@ -7,6 +7,7 @@ export {
   getEnabledBotById,
   insertBot,
   type InsertBotInput,
+  listEnabledTelegramBots,
   updateBotEnabled,
 } from "./bots";
 export { createDb, type Database } from "./client";

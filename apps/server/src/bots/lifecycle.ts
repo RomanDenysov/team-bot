@@ -6,7 +6,6 @@ import {
   getBotByExternalId,
   insertBot,
 } from "@repo/db/bots";
-import { createBotTokenCrypto } from "./resolve";
 import {
   deleteWebhook,
   getMe,
@@ -14,6 +13,8 @@ import {
   TelegramApiError,
 } from "../adapters/telegram-api";
 import { env } from "../env";
+import { usesTelegramWebhook } from "../telegram/delivery";
+import { createBotTokenCrypto } from "./resolve";
 
 export class BotLifecycleError extends Error {
   status: number;
@@ -49,7 +50,7 @@ function toSafeBot(bot: BotRow, roomCount?: number): SafeBotResponse {
     enabled: bot.enabled,
     tokenSuffix: bot.tokenSuffix,
     createdAt: bot.createdAt,
-    ...(roomCount !== undefined ? { roomCount } : {}),
+    ...(roomCount === undefined ? {} : { roomCount }),
   };
 }
 
@@ -74,7 +75,7 @@ export async function createTelegramBot(
   organizationId: string,
   plaintextToken: string
 ): Promise<SafeBotResponse> {
-  if (env.NODE_ENV === "production" && !env.PUBLIC_URL) {
+  if (env.NODE_ENV === "production" && !usesTelegramWebhook()) {
     throw new BotLifecycleError(
       503,
       "public_url_not_configured",
@@ -121,7 +122,19 @@ export async function createTelegramBot(
     enabled: true,
   });
 
-  if (!env.PUBLIC_URL) {
+  if (!usesTelegramWebhook()) {
+    try {
+      await deleteWebhook(plaintextToken);
+    } catch (error) {
+      if (error instanceof TelegramApiError) {
+        throw new BotLifecycleError(
+          502,
+          "webhook_delete_failed",
+          `Failed to prepare polling: ${error.description}`
+        );
+      }
+      throw error;
+    }
     return toSafeBot(bot, 0);
   }
 

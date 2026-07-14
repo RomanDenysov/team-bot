@@ -100,3 +100,11 @@ export async function countRoomsForBot(
 
   return Number(row?.value ?? 0);
 }
+
+export async function listEnabledTelegramBots(
+  db: Database
+): Promise<BotRow[]> {
+  return db.query.bots.findMany({
+    where: and(eq(bots.source, "telegram"), eq(bots.enabled, true)),
+  });
+}

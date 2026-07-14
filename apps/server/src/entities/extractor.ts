@@ -160,6 +160,13 @@ export function createExtractorPort(config: ExtractorConfig): ExtractionPort {
 
     async extract(transcript, room, existing, sourceMessageIds = []) {
       const definitions = definitionsForRoom(room);
+      console.info("[llm] extraction starting", {
+        roomId: room.id,
+        model: config.model,
+        definitionCount: definitions.length,
+        transcriptLength: transcript.length,
+      });
+
       const drafts: EntityDraft[] = [];
 
       for (const definition of definitions) {
@@ -173,6 +180,12 @@ export function createExtractorPort(config: ExtractorConfig): ExtractionPort {
         );
         drafts.push(...extracted);
       }
+
+      console.info("[llm] extraction complete", {
+        roomId: room.id,
+        model: config.model,
+        draftCount: drafts.length,
+      });
 
       return drafts;
     },
