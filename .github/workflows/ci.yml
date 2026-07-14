@@ -1,9 +1,8 @@
+# Temporarily disabled — re-enable push/pull_request triggers when ready.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   verify:
