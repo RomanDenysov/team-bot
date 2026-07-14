@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { authClient } from "../../lib/auth-client";
 
@@ -53,6 +54,9 @@ export default function SignInPage() {
         {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
         <button type="submit">Sign in</button>
       </form>
+      <p style={{ marginTop: "1rem" }}>
+        No account yet? <Link href="/sign-up">Create one</Link>
+      </p>
     </main>
   );
 }
