@@ -3,42 +3,6 @@ import { disentangleTier1 } from "@repo/core/flow/disentangle";
 import type { BufferPort, BufferWorkItem } from "@repo/core/ports/buffer";
 import type { Redis } from "@upstash/redis";
 
-/** Wire format for StoredMessage in Redis — Dates as epoch ms so JSON round-trips safely. */
-interface BufferedStoredMessage
-  extends Omit<StoredMessage, "timestamp" | "indexedAt"> {
-  indexedAtMs: number | null;
-  timestampMs: number;
-}
-
-function serializeStoredMessage(message: StoredMessage): BufferedStoredMessage {
-  const { timestamp, indexedAt, ...rest } = message;
-  return {
-    ...rest,
-    timestampMs: timestamp.getTime(),
-    indexedAtMs: indexedAt?.getTime() ?? null,
-  };
-}
-
-function reviveTimestamp(value: number | string): Date {
-  if (typeof value === "number") {
-    return new Date(value);
-  }
-  return new Date(value);
-}
-
-function deserializeStoredMessage(raw: BufferedStoredMessage): StoredMessage {
-  const { timestampMs, indexedAtMs, ...rest } = raw;
-  return {
-    ...rest,
-    timestamp: reviveTimestamp(timestampMs),
-    indexedAt: indexedAtMs === null ? null : reviveTimestamp(indexedAtMs),
-  };
-}
-
-function readBacklog(raw: BufferedStoredMessage[] | null): StoredMessage[] {
-  return (raw ?? []).map(deserializeStoredMessage);
-}
-
 const KEY_VERSION = "v1";
 const DUE_KEY = `buffer:${KEY_VERSION}:due`;
 const WORK_PREFIX = `buffer:${KEY_VERSION}:work:`;
@@ -60,6 +24,20 @@ function workKey(workId: string): string {
   return `${WORK_PREFIX}${workId}`;
 }
 
+function bufferDeadline(
+  lastActivityMs: number,
+  silenceMs: number,
+  now: number,
+  maxChars: number,
+  textLength: number
+): number {
+  const score = textLength >= maxChars ? now : lastActivityMs + silenceMs;
+  if (!Number.isFinite(score)) {
+    throw new Error(`invalid buffer deadline: ${score}`);
+  }
+  return score;
+}
+
 export function createRedisBuffer(config: RedisBufferConfig): BufferPort {
   const silenceMs = config.silenceMs ?? DEFAULT_SILENCE_MS;
   const maxChars = config.maxChars ?? DEFAULT_MAX_CHARS;
@@ -69,15 +47,11 @@ export function createRedisBuffer(config: RedisBufferConfig): BufferPort {
   return {
     async scheduleMessage(roomId, message) {
       const roomKey = `${ROOM_PREFIX}${roomId}`;
-      const backlog = readBacklog(
-        await config.redis.get<BufferedStoredMessage[]>(roomKey)
+      const backlog = (
+        (await config.redis.get<StoredMessage[]>(roomKey)) ?? []
       ).concat(message);
 
-      await config.redis.set(
-        roomKey,
-        backlog.map(serializeStoredMessage),
-        { ex: 60 * 60 * 24 }
-      );
+      await config.redis.set(roomKey, backlog, { ex: 60 * 60 * 24 });
 
       const threads = disentangleTier1(
         backlog.map((item) => ({
@@ -98,9 +72,15 @@ export function createRedisBuffer(config: RedisBufferConfig): BufferPort {
         );
         const text = threadMessages.map((item) => item.text).join("\n");
         const lastActivity = Math.max(
-          ...threadMessages.map((item) => item.timestamp.getTime())
+          ...threadMessages.map((item) => item.timestamp)
         );
-        const dueAt = text.length >= maxChars ? now : lastActivity + silenceMs;
+        const dueAt = bufferDeadline(
+          lastActivity,
+          silenceMs,
+          now,
+          maxChars,
+          text.length
+        );
         const workId = `${roomId}:${thread.rootMessageId}`;
 
         const item: BufferWorkItem = {
@@ -157,7 +137,51 @@ export function createRedisBuffer(config: RedisBufferConfig): BufferPort {
         throw new Error(`Invalid lease for ${workId}`);
       }
 
+      const roomKey = `${ROOM_PREFIX}${raw.roomId}`;
+      const backlog =
+        (await config.redis.get<StoredMessage[]>(roomKey)) ?? [];
+      const processed = new Set(raw.messageIds);
+      const remaining = backlog.filter((item) => !processed.has(item.id));
+
+      if (remaining.length === 0) {
+        await config.redis.del(roomKey);
+      } else {
+        await config.redis.set(roomKey, remaining, { ex: 60 * 60 * 24 });
+      }
+
       await config.redis.del(workKey(workId));
+    },
+
+    async claimRoomWork(roomId) {
+      const prefix = `${WORK_PREFIX}${roomId}:`;
+      const keys = (await config.redis.keys(`${WORK_PREFIX}*`)) as string[];
+      const claimed: BufferWorkItem[] = [];
+
+      for (const key of keys) {
+        if (!key.startsWith(prefix)) {
+          continue;
+        }
+
+        const workId = key.slice(WORK_PREFIX.length);
+        await config.redis.zrem(DUE_KEY, workId);
+
+        const raw = await config.redis.get<BufferWorkItem>(workKey(workId));
+        if (!raw) {
+          continue;
+        }
+
+        const leased: BufferWorkItem = {
+          ...raw,
+          leaseToken: crypto.randomUUID(),
+        };
+
+        await config.redis.set(workKey(workId), leased, {
+          ex: Math.ceil(leaseMs / 1000),
+        });
+        claimed.push(leased);
+      }
+
+      return claimed;
     },
 
     async release(workId, leaseToken, retryAfter = retryAfterMs) {

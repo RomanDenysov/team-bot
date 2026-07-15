@@ -23,7 +23,7 @@ describe("createRulesRouter", () => {
         participantId: "p1",
         externalMessageId: "1",
         text: "/list",
-        timestamp: new Date(),
+        timestamp: Date.now(),
         mentionsBot: false,
         isReplyToBot: false,
         mentionsParticipantIds: [],
@@ -45,7 +45,7 @@ describe("createRulesRouter", () => {
         participantId: "p1",
         externalMessageId: "1b",
         text: "/list@my_bot",
-        timestamp: new Date(),
+        timestamp: Date.now(),
         mentionsBot: false,
         isReplyToBot: false,
         mentionsParticipantIds: [],
@@ -67,7 +67,7 @@ describe("createRulesRouter", () => {
         participantId: "p1",
         externalMessageId: "2",
         text: "@bot hi",
-        timestamp: new Date(),
+        timestamp: Date.now(),
         mentionsBot: true,
         isReplyToBot: false,
         mentionsParticipantIds: [],
@@ -86,7 +86,7 @@ describe("createRulesRouter", () => {
         participantId: "p1",
         externalMessageId: "2b",
         text: "thanks",
-        timestamp: new Date(),
+        timestamp: Date.now(),
         mentionsBot: false,
         isReplyToBot: true,
         mentionsParticipantIds: [],
@@ -105,7 +105,7 @@ describe("createRulesRouter", () => {
         participantId: "p1",
         externalMessageId: "3",
         text: "купи багеты",
-        timestamp: new Date(),
+        timestamp: Date.now(),
         mentionsBot: false,
         isReplyToBot: false,
         mentionsParticipantIds: [],
@@ -188,7 +188,7 @@ describe("createRulesRouter", () => {
           participantId: "p1",
           externalMessageId: testCase.msg.externalMessageId,
           text: testCase.msg.text,
-          timestamp: new Date(),
+          timestamp: Date.now(),
           mentionsBot: testCase.msg.mentionsBot,
           isReplyToBot: testCase.msg.isReplyToBot,
           mentionsParticipantIds: [],
@@ -199,15 +199,20 @@ describe("createRulesRouter", () => {
 
       expect(decision.action).toBe(testCase.expectedAction);
 
-      if (decision.action === "ignore") {
-        expect(decision.reason).toBe("noise");
-      } else if (decision.action === "engage") {
-        expect(engageReasons.has(decision.reason)).toBe(true);
-      } else if (decision.action === "command") {
-        expect(decision.reason).toBe("command");
-      } else {
-        const _exhaustive: never = decision;
-        throw new Error(`unexpected decision: ${JSON.stringify(_exhaustive)}`);
+      switch (decision.action) {
+        case "ignore":
+          expect(decision.reason).toBe("noise");
+          break;
+        case "engage":
+          expect(engageReasons.has(decision.reason)).toBe(true);
+          break;
+        case "command":
+          expect(decision.reason).toBe("command");
+          break;
+        default: {
+          const _exhaustive: never = decision;
+          throw new Error(`unexpected decision: ${JSON.stringify(_exhaustive)}`);
+        }
       }
     }
   });

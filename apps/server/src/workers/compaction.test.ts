@@ -2,23 +2,23 @@ import { describe, expect, mock, test } from "bun:test";
 import { normalizeRoomConfig, type Room } from "@repo/core/domain/types";
 import type { BufferWorkItem } from "@repo/core/ports/buffer";
 
+const SHOPPING_MESSAGE = {
+  id: "msg-1",
+  roomId: "room-compact",
+  participantId: "participant-1",
+  externalMessageId: "ext-1",
+  text: "Купить молоко и хлеб",
+  timestamp: Date.parse("2026-01-01T12:00:00Z"),
+  mentionsBot: false,
+  isReplyToBot: false,
+  mentionsParticipantIds: [],
+  replyToMessageId: null,
+  indexedAt: null,
+  isNoise: false,
+};
+
 mock.module("@repo/db", () => ({
-  loadMessagesByIds: async () => [
-    {
-      id: "msg-1",
-      roomId: "room-compact",
-      participantId: "participant-1",
-      externalMessageId: "ext-1",
-      text: "hello thread",
-      timestamp: new Date("2026-01-01T12:00:00Z"),
-      mentionsBot: false,
-      isReplyToBot: false,
-      mentionsParticipantIds: [],
-      replyToMessageId: null,
-      indexedAt: null,
-      isNoise: false,
-    },
-  ],
+  loadMessagesByIds: async () => [SHOPPING_MESSAGE],
 }));
 
 import { runCompactionBatch } from "./compaction";
@@ -80,14 +80,16 @@ describe("runCompactionBatch", () => {
                 roomId: room.id,
                 conversationThreadId: "thread-1",
                 messageIds: ["msg-1"],
-                text: "hello",
+                text: SHOPPING_MESSAGE.text,
                 chunkIndex: 0,
               },
             ];
           },
         },
         resolveRoom: async () => room,
-        store: {} as never,
+        store: {
+          async markNoise() {},
+        } as never,
       },
       1
     );
@@ -95,6 +97,104 @@ describe("runCompactionBatch", () => {
     expect(processed).toBe(1);
     expect(acknowledged).toBe(true);
     expect(broomCalled).toBe(true);
+  });
+
+  test("runs extraction and reconciles shopping-list entities on compaction", async () => {
+    const workItem: BufferWorkItem = {
+      workId: "work-shop",
+      leaseToken: "lease-shop",
+      roomId: room.id,
+      rootMessageId: "root-shop",
+      messageIds: ["msg-1"],
+    };
+
+    let reconciled = false;
+
+    const processed = await runCompactionBatch({
+      buffer: {
+        async scheduleMessage() {},
+        async claimDueWork() {
+          return [workItem];
+        },
+        async acknowledge() {},
+        async release() {
+          throw new Error("should not release");
+        },
+      },
+      db: {} as never,
+      indexing: {
+        async indexMessage() {
+          return [];
+        },
+        async indexThread() {
+          return [
+            {
+              id: "chunk-1",
+              roomId: room.id,
+              conversationThreadId: "thread-1",
+              messageIds: ["msg-1"],
+              text: SHOPPING_MESSAGE.text,
+              chunkIndex: 0,
+            },
+          ];
+        },
+      },
+      extraction: {
+        async extract() {
+          return [
+            {
+              op: "create",
+              entityType: "shopping-item",
+              entityId: null,
+              data: { item: "milk" },
+              sourceMessageIds: ["msg-1"],
+            },
+            {
+              op: "create",
+              entityType: "shopping-item",
+              entityId: null,
+              data: { item: "bread" },
+              sourceMessageIds: ["msg-1"],
+            },
+          ];
+        },
+        async groupOrphans() {
+          return [];
+        },
+      },
+      entities: {
+        async listActive() {
+          return [];
+        },
+        async reconcile() {
+          reconciled = true;
+          return [
+            {
+              id: "e-milk",
+              entityType: "shopping-item",
+              data: { item: "milk" },
+              status: "active",
+            },
+            {
+              id: "e-bread",
+              entityType: "shopping-item",
+              data: { item: "bread" },
+              status: "active",
+            },
+          ];
+        },
+      },
+      progress: {
+        async emit() {},
+      },
+      resolveRoom: async () => room,
+      store: {
+        async markNoise() {},
+      } as never,
+    });
+
+    expect(processed).toBe(1);
+    expect(reconciled).toBe(true);
   });
 
   test("releases work when compaction fails", async () => {

@@ -79,6 +79,7 @@ async function extractForDefinition(
     definition.promptFragment,
     "Never include dedupe keys.",
     "Use entityId when updating or cancelling an existing row.",
+    "When the user corrects or replaces an item, emit cancel/update ops for the old row — do not leave stale active items.",
     `Active entities: ${JSON.stringify(
       relevant.map((entity) => ({
         id: entity.id,

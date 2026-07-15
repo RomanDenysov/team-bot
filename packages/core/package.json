@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./domain/types": "./src/domain/types.ts",
     "./flow/pipeline": "./src/flow/pipeline.ts",
+    "./flow/apply-extraction": "./src/flow/apply-extraction.ts",
     "./flow/chunking": "./src/flow/chunking.ts",
     "./flow/disentangle": "./src/flow/disentangle.ts",
     "./flow/extraction": "./src/flow/extraction.ts",

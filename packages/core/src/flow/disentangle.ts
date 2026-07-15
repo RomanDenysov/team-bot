@@ -12,7 +12,8 @@ export interface DisentangleMessage {
   /** Internal message ID this message replies to, when the transport provides it. */
   replyToMessageId: string | null;
   text: string;
-  timestamp: Date;
+  /** Epoch milliseconds. */
+  timestamp: number;
 }
 
 export interface ConversationThread {
@@ -43,9 +44,7 @@ export function disentangleTier1(
   }
 
   const gapMs = options.sameAuthorGapMs;
-  const sorted = [...messages].sort(
-    (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
-  );
+  const sorted = [...messages].sort((a, b) => a.timestamp - b.timestamp);
   const byId = new Map(sorted.map((message) => [message.id, message]));
 
   const parent = new Map<string, string>();
@@ -123,7 +122,7 @@ export function disentangleTier1(
       continue;
     }
 
-    const gap = current.timestamp.getTime() - previous.timestamp.getTime();
+    const gap = current.timestamp - previous.timestamp;
     if (gap <= gapMs) {
       union(previous.id, current.id);
     }
@@ -154,7 +153,7 @@ export function resolveThreadRoot(
   const idSet = new Set(messageIds);
   const members = messages
     .filter((message) => idSet.has(message.id))
-    .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    .sort((a, b) => a.timestamp - b.timestamp);
 
   const root = members[0];
   if (!root) {

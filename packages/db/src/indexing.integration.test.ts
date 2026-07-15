@@ -50,6 +50,7 @@ describeIntegration("db integration", () => {
     const room = await store.createRoom({
       organizationId: "integration",
       botId: bot.id,
+      chatTitle: null,
       enabled: true,
       externalThreadId: `thread-${crypto.randomUUID()}`,
       source: "web",
@@ -68,7 +69,7 @@ describeIntegration("db integration", () => {
       participantId: participant.id,
       externalMessageId: crypto.randomUUID(),
       text: "First message in thread",
-      timestamp: new Date(),
+      timestamp: Date.now(),
       mentionsBot: false,
       isReplyToBot: false,
       mentionsParticipantIds: [],
@@ -114,6 +115,7 @@ describeIntegration("db integration", () => {
     const room = await store.createRoom({
       organizationId: "integration",
       botId: bot.id,
+      chatTitle: null,
       enabled: true,
       externalThreadId: `entity-${crypto.randomUUID()}`,
       source: "web",

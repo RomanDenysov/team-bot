@@ -13,8 +13,8 @@ export function toStoredMessage(row: MessageRow): StoredMessage {
     replyToMessageId: row.replyToMessageId,
     mentionsParticipantIds: row.mentionsParticipantIds,
     isNoise: row.isNoise,
-    indexedAt: row.indexedAt,
-    timestamp: row.timestamp,
+    indexedAt: row.indexedAt?.getTime() ?? null,
+    timestamp: row.timestamp.getTime(),
   };
 }
 

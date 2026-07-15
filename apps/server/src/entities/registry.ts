@@ -165,7 +165,8 @@ export const ENTITY_DEFINITIONS: Record<string, EntityDefinition> = {
     stakes: "low",
     allowedOperations: ["create", "update", "cancel"],
     promptFragment:
-      'Extract shopping list changes. Return JSON {"operations":[{"op":"create|update|cancel","entityId?":"uuid","data?":{"item":"string","qty?":number|{"amount":number,"unit?":"string"}}}]}.',
+      'Extract shopping list changes. Return JSON {"operations":[{"op":"create|update|cancel","entityId?":"uuid","data?":{"item":"string","qty?":number|{"amount":number,"unit?":"string"}}}]}. ' +
+      'When the user replaces one item with another (e.g. "instead of X - Y", "вместо X - Y"), cancel the old item using entityId and create the new item.',
     envelopeSchema: shoppingExtractionEnvelopeSchema,
     dataSchema: shoppingItemSchema,
     deriveKey: (data) => buildEntityKey("shopping-item", data),

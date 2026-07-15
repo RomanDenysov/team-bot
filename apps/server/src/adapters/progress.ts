@@ -22,11 +22,11 @@ function redactDetail(detail: unknown): Record<string, unknown> | null {
 
   const serialized = JSON.parse(JSON.stringify(detail)) as unknown;
 
-  if (
-    !serialized ||
-    typeof serialized !== "object" ||
-    Array.isArray(serialized)
-  ) {
+  if (Array.isArray(serialized)) {
+    return { items: serialized };
+  }
+
+  if (!serialized || typeof serialized !== "object") {
     return { value: String(serialized) };
   }
 
@@ -98,7 +98,10 @@ export function createProgressPort(config: ProgressConfig): ProgressPort {
       }
 
       if (process.env.NODE_ENV !== "production") {
-        console.info(`[progress] ${roomId} ${step}`, safeDetail ?? "");
+        console.info(
+          `[progress] ${roomId} ${step}`,
+          safeDetail === null ? "" : JSON.stringify(safeDetail)
+        );
       }
     },
   };

@@ -23,7 +23,7 @@ function message(id: string, text: string): StoredMessage {
     replyToMessageId: null,
     isNoise: false,
     indexedAt: null,
-    timestamp: new Date(),
+    timestamp: Date.now(),
   };
 }
 

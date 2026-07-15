@@ -6,12 +6,13 @@ const NOW = new Date("2026-01-01T12:00:00Z");
 function entity(
   dedupeKey: string,
   data: Record<string, unknown>,
-  status: Entity["status"] = "active"
+  status: Entity["status"] = "active",
+  entityType = "order"
 ): Entity {
   return {
     id: `entity-${dedupeKey}`,
     roomId: "room-1",
-    entityType: "order",
+    entityType,
     dedupeKey,
     data,
     status,
@@ -104,7 +105,7 @@ describe("reconcileEntities", () => {
     expect(result.applied[0]?.status).toBe("cancelled");
   });
 
-  test("rejects create when dedupe key already exists", () => {
+  test("upserts create when dedupe key already exists", () => {
     const result = reconcileEntities(
       "room-1",
       [entity("order:latte", { item: "latte", qty: 10 })],
@@ -120,12 +121,13 @@ describe("reconcileEntities", () => {
       NOW
     );
 
-    expect(result.applied).toHaveLength(0);
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]?.code).toBe("entity_already_exists");
+    expect(result.errors).toHaveLength(0);
+    expect(result.applied).toHaveLength(1);
+    expect(result.applied[0]?.data).toEqual({ item: "latte", qty: 5 });
+    expect(result.applied[0]?.id).toBe("entity-order:latte");
   });
 
-  test("rejects identity-changing update that collides with another entity", () => {
+  test("upserts identity collision on update into the keyed entity", () => {
     const latte = entity("order:latte", { item: "latte", qty: 10 });
     const baguette = entity("order:baguette", { item: "baguette", qty: 5 });
 
@@ -144,8 +146,57 @@ describe("reconcileEntities", () => {
       NOW
     );
 
-    expect(result.applied).toHaveLength(0);
-    expect(result.errors[0]?.code).toBe("identity_conflict");
+    expect(result.errors).toHaveLength(0);
+    expect(result.applied).toHaveLength(1);
+    expect(result.applied[0]?.id).toBe(baguette.id);
+    expect(result.applied[0]?.data).toEqual({ item: "baguette", qty: 10 });
+  });
+
+  test("replaces an item when cancel and create arrive in one batch", () => {
+    const milk = entity("shopping-item:milk", { item: "milk" }, "active", "shopping-item");
+    const bread = entity("shopping-item:bread", { item: "bread" }, "active", "shopping-item");
+    const chocolate = entity(
+      "shopping-item:chocolate",
+      { item: "chocolate" },
+      "active",
+      "shopping-item"
+    );
+
+    const result = reconcileEntities(
+      "room-1",
+      [milk, bread, chocolate],
+      [
+        {
+          op: "cancel",
+          entityType: "shopping-item",
+          entityId: chocolate.id,
+          data: {},
+          sourceMessageIds: ["msg-replace"],
+        },
+        {
+          op: "create",
+          entityType: "shopping-item",
+          entityId: null,
+          data: { item: "варенье" },
+          sourceMessageIds: ["msg-replace"],
+        },
+      ],
+      NOW
+    );
+
+    expect(result.errors).toHaveLength(0);
+    expect(result.applied).toHaveLength(2);
+
+    const cancelled = result.applied.find(
+      (row) => row.id === chocolate.id
+    );
+    const jam = result.applied.find(
+      (row) => row.dedupeKey === "shopping-item:varene"
+    );
+
+    expect(cancelled?.status).toBe("cancelled");
+    expect(jam?.data).toEqual({ item: "варенье" });
+    expect(jam?.status).toBe("active");
   });
 
   test("updates quantity only for Cyrillic baguette item", () => {

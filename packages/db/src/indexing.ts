@@ -49,7 +49,7 @@ async function loadCompleteThreadMessages(
     );
   }
 
-  return known.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  return known.sort((a, b) => a.timestamp - b.timestamp);
 }
 
 async function replaceThreadChunks(

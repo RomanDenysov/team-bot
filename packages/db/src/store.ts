@@ -82,7 +82,7 @@ export function createStore(db: Database): StorePort {
           mentionsBot: msg.mentionsBot,
           replyToMessageId: msg.replyToMessageId,
           mentionsParticipantIds: msg.mentionsParticipantIds,
-          timestamp: msg.timestamp,
+          timestamp: new Date(msg.timestamp),
         })
         .returning();
 

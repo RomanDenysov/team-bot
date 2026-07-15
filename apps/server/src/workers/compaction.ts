@@ -1,4 +1,5 @@
 import type { Room } from "@repo/core/domain/types";
+import { applyExtractionDrafts } from "@repo/core/flow/apply-extraction";
 import { buildThreadText } from "@repo/core/flow/chunking";
 import type {
   EntityPort,
@@ -27,6 +28,25 @@ export async function runCompactionBatch(
   limit = 5
 ): Promise<number> {
   const workItems = await deps.buffer.claimDueWork(limit);
+  return processCompactionWorkItems(deps, workItems);
+}
+
+export async function runCompactionForRoom(
+  deps: CompactionDeps,
+  roomId: string
+): Promise<number> {
+  if (!deps.buffer.claimRoomWork) {
+    return 0;
+  }
+
+  const workItems = await deps.buffer.claimRoomWork(roomId);
+  return processCompactionWorkItems(deps, workItems);
+}
+
+async function processCompactionWorkItems(
+  deps: CompactionDeps,
+  workItems: BufferWorkItem[]
+): Promise<number> {
   let processed = 0;
 
   for (const item of workItems) {
@@ -41,6 +61,8 @@ export async function runCompactionBatch(
         closureReason: result.closureReason,
         messageCount: item.messageIds.length,
         chunkCount: result.chunkCount,
+        draftCount: result.draftCount,
+        extractionOutcome: result.extractionOutcome,
         durationMs: Date.now() - startedAt,
         bufferAgeMs: result.bufferAgeMs,
       });
@@ -60,6 +82,32 @@ export async function runCompactionBatch(
   return processed;
 }
 
+export function startCompactionWorker(
+  deps: CompactionDeps,
+  intervalMs = 10_000
+): void {
+  async function tick() {
+    try {
+      const processed = await runCompactionBatch(deps);
+      if (processed > 0) {
+        console.info("[compaction] processed work items", { processed });
+      }
+    } catch (error) {
+      console.warn("[compaction] background tick failed", error);
+    }
+  }
+
+  tick().catch((error) => {
+    console.warn("[compaction] initial tick failed", error);
+  });
+  setInterval(() => {
+    tick().catch((error) => {
+      console.warn("[compaction] background tick failed", error);
+    });
+  }, intervalMs);
+  console.info("[compaction] background worker started", { intervalMs });
+}
+
 async function compactWorkItem(
   deps: CompactionDeps,
   item: BufferWorkItem
@@ -67,13 +115,14 @@ async function compactWorkItem(
   bufferAgeMs: number;
   chunkCount: number;
   closureReason: "silence" | "size" | "manual";
+  draftCount: number;
+  extractionOutcome: string | null;
 }> {
   const messages = await loadMessagesByIds(deps.db, item.messageIds);
   const transcript = buildThreadText(messages);
   const bufferAgeMs =
     messages.length > 0
-      ? Date.now() -
-        Math.min(...messages.map((message) => message.timestamp.getTime()))
+      ? Date.now() - Math.min(...messages.map((message) => message.timestamp))
       : 0;
   const closureReason =
     transcript.length >= 8000 ? ("size" as const) : ("silence" as const);
@@ -84,30 +133,42 @@ async function compactWorkItem(
     item.messageIds
   );
 
-  if (!(deps.extraction && deps.entities)) {
-    return { bufferAgeMs, chunkCount: chunks.length, closureReason };
+  let draftCount = 0;
+  let extractionOutcome: string | null = null;
+
+  if (deps.extraction && deps.entities && deps.progress) {
+    const room = await deps.resolveRoom(item.roomId);
+    if (room && transcript) {
+      const existing = await deps.entities.listActive(room.id);
+      const drafts = await deps.extraction.extract(
+        transcript,
+        room,
+        existing,
+        item.messageIds
+      );
+      draftCount = drafts.length;
+
+      const result = await applyExtractionDrafts(
+        {
+          entities: deps.entities,
+          progress: deps.progress,
+          store: deps.store,
+        },
+        {
+          room,
+          drafts,
+          sourceMessageIds: item.messageIds,
+        }
+      );
+      extractionOutcome = result.outcome;
+    }
   }
 
-  const room = await deps.resolveRoom(item.roomId);
-  if (!room || room.config.shadowMode || room.config.requireConfirmation) {
-    return { bufferAgeMs, chunkCount: chunks.length, closureReason };
-  }
-
-  if (!transcript) {
-    return { bufferAgeMs, chunkCount: chunks.length, closureReason };
-  }
-
-  const existing = await deps.entities.listActive(room.id);
-  const drafts = await deps.extraction.extract(
-    transcript,
-    room,
-    existing,
-    item.messageIds
-  );
-
-  if (drafts.length > 0) {
-    await deps.entities.reconcile(room.id, drafts);
-  }
-
-  return { bufferAgeMs, chunkCount: chunks.length, closureReason };
+  return {
+    bufferAgeMs,
+    chunkCount: chunks.length,
+    closureReason,
+    draftCount,
+    extractionOutcome,
+  };
 }

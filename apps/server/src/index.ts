@@ -1,13 +1,14 @@
 import { createAuth } from "@repo/auth";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { createAppContext } from "./composition";
+import { createAppContext, resolveRoomById } from "./composition";
 import { warmupEmbedding } from "./embedding";
 import { env } from "./env";
 import { createApiRoutes, mountAuthRoutes } from "./routes/api";
 import { createCompactionRoutes } from "./routes/compaction";
 import { createHealthRoutes } from "./routes/health";
 import { createTelegramRoutes } from "./routes/telegram";
+import { startCompactionWorker } from "./workers/compaction";
 import { startTelegramPolling } from "./workers/telegram-poll";
 import { usesTelegramWebhook } from "./telegram/delivery";
 
@@ -54,6 +55,22 @@ warmupEmbedding().catch(() => {
 
 if (!usesTelegramWebhook()) {
   startTelegramPolling(ctx);
+}
+
+if (ctx.deps?.buffer && ctx.db) {
+  const db = ctx.db;
+  const buffer = ctx.deps.buffer;
+  const deps = ctx.deps;
+  startCompactionWorker({
+    buffer,
+    db,
+    indexing: deps.indexing,
+    extraction: deps.extraction,
+    entities: deps.entities,
+    progress: deps.progress,
+    store: deps.store,
+    resolveRoom: async (roomId) => resolveRoomById(db, roomId),
+  });
 }
 
 export default {

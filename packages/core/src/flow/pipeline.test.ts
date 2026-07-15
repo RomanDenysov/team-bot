@@ -12,6 +12,7 @@ const ROOM: Room = {
   id: "room-1",
   organizationId: "acct",
   botId: "00000000-0000-4000-8000-000000000001",
+  chatTitle: null,
   enabled: true,
   externalThreadId: "chat-1",
   source: "telegram",
@@ -19,13 +20,15 @@ const ROOM: Room = {
   config: DEFAULT_ROOM_CONFIG,
 };
 
+const T0 = Date.parse("2026-01-01T12:00:00Z");
+
 function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
   return {
     roomId: ROOM.id,
     participantId: "participant-1",
     externalMessageId: "ext-1",
     text: "hello",
-    timestamp: new Date("2026-01-01T12:00:00Z"),
+    timestamp: T0,
     mentionsBot: false,
     isReplyToBot: false,
     mentionsParticipantIds: [],
@@ -41,7 +44,7 @@ function storedMessage(overrides: Partial<StoredMessage> = {}): StoredMessage {
     participantId: "participant-1",
     externalMessageId: "ext-1",
     text: "hello",
-    timestamp: new Date("2026-01-01T12:00:00Z"),
+    timestamp: T0,
     mentionsBot: false,
     isReplyToBot: false,
     mentionsParticipantIds: [],
@@ -151,7 +154,7 @@ function createBaseDeps(
         if (msg.mentionsBot || msg.isReplyToBot) {
           return { action: "engage", reason: "direct_mention" };
         }
-        return { action: "ignore", reason: "question" };
+        return { action: "ignore", reason: "noise" };
       },
     },
     store: {
@@ -207,36 +210,27 @@ describe("handleMessage", () => {
     expect(sent).toHaveLength(0);
   });
 
-  test("marks noise and does not index", async () => {
-    let marked = false;
+  test("ignores unmentioned messages after buffering", async () => {
+    let scheduled = false;
     const { deps, progressSteps, sent } = createDeps({
-      router: {
-        async classify() {
-          return { action: "ignore", reason: "noise" };
+      buffer: {
+        async scheduleMessage() {
+          scheduled = true;
         },
-      },
-      store: {
-        ...createDeps().deps.store,
-        async markNoise() {
-          marked = true;
+        async claimDueWork() {
+          return [];
         },
+        async acknowledge() {},
+        async release() {},
       },
     });
 
-    await handleMessage(incoming(), ROOM, deps);
-
-    expect(marked).toBe(true);
-    expect(progressSteps).toContain("mark_noise");
-    expect(sent).toHaveLength(0);
-  });
-
-  test("ignores unmentioned messages after indexing", async () => {
-    const { deps, progressSteps, sent } = createDeps();
-
     await handleMessage(incoming({ text: "купи багеты" }), ROOM, deps);
 
-    expect(progressSteps).toContain("index");
+    expect(scheduled).toBe(true);
+    expect(progressSteps).toContain("schedule_buffer");
     expect(progressSteps).toContain("ignored");
+    expect(progressSteps).not.toContain("mark_noise");
     expect(sent).toHaveLength(0);
   });
 

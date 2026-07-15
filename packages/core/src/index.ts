@@ -3,6 +3,7 @@ export {
   DEFAULT_ROOM_CONFIG,
   normalizeRoomConfig,
 } from "./domain/types";
+export * from "./flow/apply-extraction";
 export * from "./flow/chunking";
 export * from "./flow/disentangle";
 export * from "./flow/extraction";

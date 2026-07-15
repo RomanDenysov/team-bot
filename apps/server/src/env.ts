@@ -49,7 +49,13 @@ const envSchema = z
     CRON_SECRET: optionalString(),
     BOT_TOKEN_ENCRYPTION_KEY: optionalString(),
     DEFAULT_ORGANIZATION_ID: z.string().min(1).default("default"),
-    BUFFER_SILENCE_MS: z.coerce.number().int().positive().default(300_000),
+    BUFFER_SILENCE_MS: z.preprocess((value) => {
+      if (value === undefined || value === null || value === "") {
+        const nodeEnv = process.env.NODE_ENV ?? "development";
+        return nodeEnv === "development" ? 30_000 : 300_000;
+      }
+      return Number(value);
+    }, z.number().int().positive()),
     BUFFER_MAX_CHARS: z.coerce.number().int().positive().default(8000),
     BUFFER_LEASE_MS: z.coerce.number().int().positive().default(60_000),
     BUFFER_RETRY_MS: z.coerce.number().int().positive().default(30_000),

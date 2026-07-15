@@ -25,6 +25,7 @@ import { getEmbedding, getModelCacheDir } from "./embedding";
 import { createExtractorPort } from "./entities/extractor";
 import { renderRoomConfirmation, renderRoomLists } from "./entities/registry";
 import { env } from "./env";
+import { runCompactionForRoom } from "./workers/compaction";
 
 export interface AppContext {
   db: Database | null;
@@ -112,6 +113,23 @@ export function createAppContext(): AppContext {
     embedding,
     entities,
     extraction,
+    flushRoomBuffer: buffer?.claimRoomWork
+      ? async (roomId) => {
+          await runCompactionForRoom(
+            {
+              buffer,
+              db,
+              indexing,
+              extraction,
+              entities,
+              progress,
+              store,
+              resolveRoom: async (id) => resolveRoomById(db, id),
+            },
+            roomId
+          );
+        }
+      : undefined,
     indexing,
     llm,
     progress,

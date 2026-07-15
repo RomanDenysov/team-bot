@@ -71,7 +71,5 @@ export async function loadIndexingGraph(
     byId.set(message.id, message);
   }
 
-  return [...byId.values()].sort(
-    (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
-  );
+  return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp);
 }

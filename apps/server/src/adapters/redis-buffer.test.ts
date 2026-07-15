@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { StoredMessage } from "@repo/core/domain/types";
 import { createRedisBuffer } from "../adapters/redis-buffer";
 
+const T0 = Date.parse("2026-01-01T12:00:00Z");
+
 function createMessage(
   id: string,
   text: string,
-  timestamp = new Date("2026-01-01T12:00:00Z")
+  timestamp = T0
 ): StoredMessage {
   return {
     id,
@@ -23,12 +25,14 @@ function createMessage(
   };
 }
 
-describe("createRedisBuffer", () => {
-  test("claims, acknowledges with lease token, and rejects invalid ack", async () => {
-    const store = new Map<string, unknown>();
-    const zsets = new Map<string, Map<string, number>>();
+function createMockRedis() {
+  const store = new Map<string, unknown>();
+  const zsets = new Map<string, Map<string, number>>();
 
-    const redis = {
+  return {
+    store,
+    zsets,
+    redis: {
       async get<T>(key: string) {
         return (store.get(key) as T | undefined) ?? null;
       },
@@ -67,7 +71,13 @@ describe("createRedisBuffer", () => {
         const prefix = pattern.replace("*", "");
         return [...store.keys()].filter((key) => key.startsWith(prefix));
       },
-    };
+    },
+  };
+}
+
+describe("createRedisBuffer", () => {
+  test("claims, acknowledges with lease token, and rejects invalid ack", async () => {
+    const { redis } = createMockRedis();
 
     const buffer = createRedisBuffer({
       redis: redis as never,
@@ -94,36 +104,8 @@ describe("createRedisBuffer", () => {
     ).rejects.toThrow("Invalid lease");
   });
 
-  test("stores timestamps as epoch ms and revives Date on read", async () => {
-    const store = new Map<string, unknown>();
-    const zsets = new Map<string, Map<string, number>>();
-
-    const redis = {
-      async get<T>(key: string) {
-        return (store.get(key) as T | undefined) ?? null;
-      },
-      async set(key: string, value: unknown) {
-        store.set(key, value);
-      },
-      async del(_key: string) {},
-      async zadd(key: string, item: { score: number; member: string }) {
-        const bucket = zsets.get(key) ?? new Map<string, number>();
-        bucket.set(item.member, item.score);
-        zsets.set(key, bucket);
-      },
-      async zrem() {
-        return 1;
-      },
-      async zrange() {
-        return [];
-      },
-      async zscore() {
-        return null;
-      },
-      async keys() {
-        return [];
-      },
-    };
+  test("stores timestamp as epoch ms and schedules finite zadd scores", async () => {
+    const { redis, store, zsets } = createMockRedis();
 
     const buffer = createRedisBuffer({
       redis: redis as never,
@@ -133,46 +115,66 @@ describe("createRedisBuffer", () => {
       retryAfterMs: 1,
     });
 
-    const timestamp = new Date("2026-07-14T20:36:56.000Z");
-    const indexedAt = new Date("2026-07-14T20:37:00.000Z");
-    const message = {
-      ...createMessage("m1", "hello"),
-      timestamp,
-      indexedAt,
-    };
-
-    await buffer.scheduleMessage("room-1", message);
+    const timestamp = Date.parse("2026-07-14T20:36:56.000Z");
+    await buffer.scheduleMessage(
+      "room-1",
+      createMessage("m1", "hello", timestamp)
+    );
 
     const roomKey = [...store.keys()].find((key) => key.includes("room:"));
     if (!roomKey) {
       throw new Error("expected room backlog key");
     }
 
-    const raw = store.get(roomKey) as Record<string, unknown>[];
-    expect(raw).toHaveLength(1);
-    const stored = raw[0];
-    if (!stored) {
-      throw new Error("expected stored message");
+    const backlog = store.get(roomKey) as StoredMessage[];
+    expect(backlog).toHaveLength(1);
+    expect(backlog[0]?.timestamp).toBe(timestamp);
+    expect(typeof backlog[0]?.timestamp).toBe("number");
+
+    const dueScores = [...(zsets.get("buffer:v1:due")?.values() ?? [])];
+    expect(dueScores.every((score) => Number.isFinite(score))).toBe(true);
+  });
+
+  test("prunes compacted messages from the room backlog on acknowledge", async () => {
+    const { redis, store } = createMockRedis();
+
+    const buffer = createRedisBuffer({
+      redis: redis as never,
+      silenceMs: 0,
+      maxChars: 10_000,
+      leaseMs: 60_000,
+      retryAfterMs: 1,
+    });
+
+    await buffer.scheduleMessage("room-1", createMessage("m1", "hello"));
+    const claimed = await buffer.claimDueWork(5);
+    const work = claimed[0];
+    if (!work) {
+      throw new Error("expected claimed work");
     }
 
-    expect(stored.timestampMs).toBe(timestamp.getTime());
-    expect(stored.indexedAtMs).toBe(indexedAt.getTime());
-    expect(stored).not.toHaveProperty("timestamp");
-    expect(stored).not.toHaveProperty("indexedAt");
+    await buffer.acknowledge(work.workId, work.leaseToken);
+
+    const roomKey = [...store.keys()].find((key) => key.includes("room:"));
+    expect(roomKey).toBeUndefined();
+  });
+
+  test("rejects invalid buffer deadlines", async () => {
+    const { redis } = createMockRedis();
+
+    const buffer = createRedisBuffer({
+      redis: redis as never,
+      silenceMs: 60_000,
+      maxChars: 10_000,
+      leaseMs: 60_000,
+      retryAfterMs: 1,
+    });
 
     await expect(
-      buffer.scheduleMessage(
-        "room-1",
-        createMessage("m2", "world", new Date("2026-07-14T20:37:10.000Z"))
-      )
-    ).resolves.toBeUndefined();
-
-    const backlog = store.get(roomKey) as {
-      timestampMs: number;
-      indexedAtMs: number | null;
-    }[];
-    expect(backlog).toHaveLength(2);
-    expect(typeof backlog[0]?.timestampMs).toBe("number");
-    expect(typeof backlog[1]?.timestampMs).toBe("number");
+      buffer.scheduleMessage("room-1", {
+        ...createMessage("m1", "hello"),
+        timestamp: Number.NaN,
+      })
+    ).rejects.toThrow("invalid buffer deadline");
   });
 });

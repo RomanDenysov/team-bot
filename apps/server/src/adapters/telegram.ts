@@ -138,7 +138,7 @@ export async function normalizeTelegramUpdate(
     participantId: input.participantId,
     externalMessageId: String(message.message_id),
     text,
-    timestamp: new Date(message.date * 1000),
+    timestamp: message.date * 1000,
     mentionsBot,
     isReplyToBot,
     replyToMessageId,

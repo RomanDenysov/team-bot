@@ -1,4 +1,6 @@
 import type { Session } from "@repo/auth";
+import type { RoomConfigInput } from "@repo/core/domain/types";
+import { normalizeRoomConfig } from "@repo/core/domain/types";
 import type { Database } from "@repo/db";
 import { bots, messages, rooms } from "@repo/db/schema";
 import { count, desc, eq, inArray, max, sql } from "drizzle-orm";
@@ -146,11 +148,13 @@ export interface RoomListItem {
   chatTitle: string | null;
   createdAt: Date;
   enabled: boolean;
+  entitySchemas: string[];
   externalThreadId: string;
   id: string;
   lastActivityAt: Date | null;
   messageCount: number;
   mode: "ambient" | "summoned";
+  source: "telegram" | "slack" | "web";
   updatedAt: Date;
 }
 
@@ -165,6 +169,8 @@ export async function listRoomsForOrganization(
       externalThreadId: rooms.externalThreadId,
       mode: rooms.mode,
       enabled: rooms.enabled,
+      source: rooms.source,
+      config: rooms.config,
       botId: rooms.botId,
       botUsername: bots.username,
       createdAt: rooms.createdAt,
@@ -185,6 +191,10 @@ export async function listRoomsForOrganization(
     externalThreadId: row.externalThreadId,
     mode: row.mode,
     enabled: row.enabled,
+    source: row.source,
+    entitySchemas: normalizeRoomConfig(
+      (row.config ?? {}) as RoomConfigInput
+    ).entitySchemas,
     botId: row.botId,
     botUsername: row.botUsername,
     messageCount: Number(row.messageCount),

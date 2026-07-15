@@ -17,6 +17,7 @@ import type {
   StorePort,
 } from "../ports";
 import type { BufferPort } from "../ports/buffer";
+import { applyExtractionDrafts } from "./apply-extraction";
 import type { EntityDraft } from "./extraction";
 
 export interface Deps {
@@ -25,6 +26,8 @@ export interface Deps {
   embedding: EmbeddingPort;
   entities: EntityPort;
   extraction?: ExtractionPort;
+  /** Flush pending buffer compaction for a room before read-only commands. */
+  flushRoomBuffer?: (roomId: string) => Promise<void>;
   indexing: IndexingPort;
   llm: LLMPort;
   /** Load recent room transcript for command-driven extraction. */
@@ -95,14 +98,6 @@ export async function handleMessage(
     deps.router.classify(msg, room)
   );
 
-  if (decision.reason === "noise") {
-    await step(progress, room.id, "mark_noise", () =>
-      deps.store.markNoise(stored.id)
-    );
-    await progress.emit(room.id, "ignored", { reason: decision.reason });
-    return;
-  }
-
   if (deps.buffer) {
     const buffer = deps.buffer;
     await step(progress, room.id, "schedule_buffer", () =>
@@ -172,6 +167,9 @@ async function handleCommand(
 
   switch (command) {
     case "list": {
+      if (deps.flushRoomBuffer) {
+        await deps.flushRoomBuffer(room.id);
+      }
       const entities = await deps.entities.listActive(room.id);
       const text = deps.renderList
         ? deps.renderList(room, entities)
@@ -234,41 +232,44 @@ async function runExtraction(
     )
   );
 
-  if (drafts.length === 0) {
-    await reply("No structured changes found.");
-    return;
-  }
+  const sourceMessageIds =
+    loaded.messageIds.length > 0 ? loaded.messageIds : [stored.id];
 
-  if (room.config.requireConfirmation && !confirmed) {
-    const text = deps.renderConfirmation
-      ? deps.renderConfirmation(room, drafts)
-      : `Found ${drafts.length} proposed change(s). Reply /confirm to apply.`;
-    await reply(text);
-    return;
-  }
-
-  if (room.config.shadowMode) {
-    await deps.progress.emit(room.id, "shadow_extract", {
-      messageId: stored.id,
-      draftCount: drafts.length,
-      shadow: true,
-      drafts: drafts.map((draft) => ({
-        op: draft.op,
-        entityType: draft.entityType,
-        data: draft.data,
-      })),
-    });
-    await reply(`Shadow mode: would apply ${drafts.length} change(s).`);
-    return;
-  }
-
-  const refs = await step(deps.progress, room.id, "reconcile", () =>
-    deps.entities.reconcile(room.id, drafts)
+  const result = await applyExtractionDrafts(
+    {
+      entities: deps.entities,
+      progress: deps.progress,
+      store: deps.store,
+      renderConfirmation: deps.renderConfirmation,
+    },
+    {
+      room,
+      drafts,
+      confirmed,
+      sourceMessageIds,
+    }
   );
 
-  await reply(
-    `Applied ${refs.length} change(s). Use /list to view current state.`
-  );
+  switch (result.outcome) {
+    case "empty":
+      await reply("No structured changes found.");
+      return;
+    case "pending_confirmation":
+      await reply(result.confirmationText ?? "Confirmation required.");
+      return;
+    case "shadow":
+      await reply(`Shadow mode: would apply ${drafts.length} change(s).`);
+      return;
+    case "applied":
+      await reply(
+        `Applied ${result.appliedCount} change(s). Use /list to view current state.`
+      );
+      return;
+    default: {
+      const _exhaustive: never = result.outcome;
+      throw new Error(`unexpected extraction outcome: ${String(_exhaustive)}`);
+    }
+  }
 }
 
 function formatDefaultList(entities: EntityRef[]): string {

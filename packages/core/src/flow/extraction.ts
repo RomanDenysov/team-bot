@@ -172,8 +172,7 @@ export function buildEntityKey(
 
 /**
  * Apply extraction drafts against existing entities.
- * - create: insert when dedupe key is unused
- * - update: shallow-merge data into an active entity
+ * - create/update: upsert by dedupe key — an existing key merges data in-place
  * - cancel: mark entity cancelled (idempotent)
  */
 export function reconcileEntities(
@@ -213,11 +212,19 @@ export function reconcileEntities(
         }
 
         if (byKey.has(dedupeKey)) {
-          errors.push({
-            code: "entity_already_exists",
-            draft,
-            detail: dedupeKey,
-          });
+          const existingAtKey = byKey.get(dedupeKey);
+          if (existingAtKey) {
+            upsertExistingEntity(
+              existingAtKey,
+              draft,
+              { ...existingAtKey.data, ...draft.data },
+              dedupeKey,
+              now,
+              byKey,
+              byId,
+              applied
+            );
+          }
           break;
         }
 
@@ -271,11 +278,19 @@ export function reconcileEntities(
         }
 
         if (dedupeKey !== current.dedupeKey && byKey.has(dedupeKey)) {
-          errors.push({
-            code: "identity_conflict",
-            draft,
-            detail: dedupeKey,
-          });
+          const target = byKey.get(dedupeKey);
+          if (target) {
+            upsertExistingEntity(
+              target,
+              draft,
+              { ...target.data, ...draft.data },
+              dedupeKey,
+              now,
+              byKey,
+              byId,
+              applied
+            );
+          }
           break;
         }
 
@@ -370,4 +385,34 @@ function hashStable(data: Record<string, unknown>): string {
 
 function mergeIds(existing: string[], incoming: string[]): string[] {
   return [...new Set([...existing, ...incoming])];
+}
+
+function upsertExistingEntity(
+  existing: Entity,
+  draft: EntityDraft,
+  data: Record<string, unknown>,
+  dedupeKey: string,
+  now: Date,
+  byKey: Map<string, Entity>,
+  byId: Map<string, Entity>,
+  applied: Entity[]
+): Entity {
+  if (existing.dedupeKey !== dedupeKey) {
+    byKey.delete(existing.dedupeKey);
+  }
+
+  const updated: Entity = {
+    ...existing,
+    dedupeKey,
+    data,
+    status: "active",
+    sourceMessageIds: mergeIds(existing.sourceMessageIds, draft.sourceMessageIds),
+    updatedAt: now,
+  };
+
+  byKey.set(dedupeKey, updated);
+  byId.set(updated.id, updated);
+  applied.push(updated);
+
+  return updated;
 }

@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Team Bot Dashboard",
-  description: "Bots, rooms, and setup",
+  description: "Manage bots, rooms, entities, and pipeline activity",
 };
 
 export default function RootLayout({

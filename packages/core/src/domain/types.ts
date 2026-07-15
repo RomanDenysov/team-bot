@@ -83,13 +83,14 @@ export interface IncomingMessage {
   replyToMessageId: string | null;
   roomId: string;
   text: string;
-  timestamp: Date;
+  /** Epoch milliseconds — survives JSON/Redis without revival. */
+  timestamp: number;
 }
 
 export interface StoredMessage extends IncomingMessage {
   id: string;
-  /** Set once the message is included in an indexed chunk or skipped as noise. */
-  indexedAt: Date | null;
+  /** Epoch ms when indexed into a chunk or marked noise; null while pending. */
+  indexedAt: number | null;
   isNoise: boolean;
 }
 
